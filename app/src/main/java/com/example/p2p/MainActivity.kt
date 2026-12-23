@@ -1,4 +1,3 @@
-
 package com.example.p2p
 
 import android.os.Bundle
@@ -11,329 +10,383 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Bg = Color(0xFF080D17)
-private val Panel = Color(0xFF172438)
-private val Blue = Color(0xFF2196F3)
-
-data class ChatMessage(val text: String, val mine: Boolean)
+private val Bg = Color(0xFF070D18)
+private val Surface = Color(0xFF101B2B)
+private val Surface2 = Color(0xFF16263A)
+private val Neon = Color(0xFF20B8FF)
+private val TextMain = Color(0xFFEAF6FF)
+private val TextMuted = Color(0xFF8EA7BC)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { P2PApp() }
+        val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Neon,
+                    background = Bg,
+                    surface = Surface,
+                    onPrimary = Bg,
+                    onBackground = TextMain,
+                    onSurface = TextMain
+                )
+            ) {
+                P2PApp(
+                    savedName = prefs.getString("name", "").orEmpty(),
+                    savedHandle = prefs.getString("handle", "").orEmpty(),
+                    onSaveProfile = { name, handle ->
+                        prefs.edit().putString("name", name).putString("handle", handle).apply()
+                    }
+                )
+            }
+        }
     }
 }
 
+private data class DemoChat(
+    val title: String,
+    val handle: String,
+    val preview: String,
+    val kind: String,
+    val unread: Int = 0
+)
+
 @Composable
-fun P2PApp() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val prefs = remember {
-        context.getSharedPreferences("P2P_PROFILE", 0)
-    }
-
-    var myName by remember {
-        mutableStateOf(prefs.getString("name", "") ?: "")
-    }
-    var myId by remember {
-        mutableStateOf(prefs.getString("id", "") ?: "")
-    }
-
-    var nameInput by remember { mutableStateOf(myName) }
-    var idInput by remember { mutableStateOf(myId) }
-    var showProfile by remember { mutableStateOf(myId.isBlank()) }
-
-    var searchId by remember { mutableStateOf("") }
-    var selectedUser by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-
+private fun P2PApp(
+    savedName: String,
+    savedHandle: String,
+    onSaveProfile: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf(savedName) }
+    var handle by remember { mutableStateOf(savedHandle) }
+    var registered by remember { mutableStateOf(savedName.isNotBlank() && savedHandle.isNotBlank()) }
+    var activeChat by remember { mutableStateOf<DemoChat?>(null) }
+    var query by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showAdd by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    val messages = remember { mutableStateMapOf<String, MutableList<String>>() }
     val chats = remember {
-        mutableStateMapOf<String, List<ChatMessage>>()
+        mutableStateListOf(
+            DemoChat("گفت‌وگوی نمونه", "@demo", "به P2P خوش آمدی", "خصوصی", 1),
+            DemoChat("دوستان", "@friends", "این یک گروه نمایشی است", "گروه"),
+            DemoChat("کانال اخبار", "@news", "پست نمونه کانال", "کانال")
+        )
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Blue)) {
-        Column(
-            Modifier.fillMaxSize()
-                .background(Bg)
-                .padding(18.dp)
-        ) {
-            if (selectedUser.isEmpty()) {
-
+    Surface(modifier = Modifier.fillMaxSize(), color = Bg) {
+        if (!registered) {
+            RegisterScreen(
+                onRegister = { n, h ->
+                    name = n
+                    handle = h
+                    onSaveProfile(n, h)
+                    registered = true
+                }
+            )
+        } else if (activeChat != null) {
+            ChatScreen(
+                chat = activeChat!!,
+                messages = messages[activeChat!!.handle].orEmpty(),
+                draft = draft,
+                onDraftChange = { draft = it },
+                onBack = { activeChat = null; draft = "" },
+                onSend = {
+                    if (draft.isNotBlank()) {
+                        val list = messages[activeChat!!.handle]?.toMutableList() ?: mutableListOf()
+                        list.add(draft.trim())
+                        messages[activeChat!!.handle] = list
+                        draft = ""
+                    }
+                }
+            )
+        } else {
+            Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "P2P",
-                            color = Blue,
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "پیام‌رسان خصوصی",
-                            color = Color.LightGray
-                        )
-                    }
-
-                    IconButton(onClick = {
-                        nameInput = myName
-                        idInput = myId
-                        showProfile = true
-                    }) {
-                        Icon(
-                            Icons.Default.AccountCircle,
-                            "Profile",
-                            tint = Blue,
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Panel
-                    )
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("پروفایل من", color = Color.White)
-                        Text(
-                            myName.ifBlank { "نام خود را تنظیم کن" },
-                            color = Color.LightGray
-                        )
-                        Text(
-                            "ID: ${myId.ifBlank { "تنظیم نشده" }}",
-                            color = Blue
-                        )
-                        TextButton(onClick = {
-                            nameInput = myName
-                            idInput = myId
-                            showProfile = true
-                        }) {
-                            Text("ویرایش پروفایل")
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                Text(
-                    "پیدا کردن دوستان",
-                    color = Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = searchId,
-                    onValueChange = {
-                        searchId = it
-                        error = ""
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("شناسه دوستت را وارد کن") },
-                    placeholder = { Text("مثلاً ALI-2026") },
-                    singleLine = true,
-                    trailingIcon = {
-                        Icon(Icons.Default.Search, null)
-                    }
-                )
-
-                Button(
-                    onClick = {
-                        val target = searchId.trim()
-                        when {
-                            target.isBlank() ->
-                                error = "شناسه را وارد کن"
-
-                            target.equals(myId, true) ->
-                                error = "این شناسه متعلق به خودت است"
-
-                            else -> {
-                                chats.putIfAbsent(target, emptyList())
-                                selectedUser = target
-                                error = ""
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(top = 10.dp)
-                ) {
-                    Icon(Icons.Default.Search, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("جست‌وجو و شروع چت")
-                }
-
-                if (error.isNotEmpty()) {
-                    Text(error, color = Color.Red)
-                }
-
-                Spacer(Modifier.height(25.dp))
-
-                Text(
-                    "گفتگوهای من",
-                    color = Color.White,
-                    fontSize = 20.sp
-                )
-
-                LazyColumn {
-                    items(chats.keys.toList()) { id ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(vertical = 5.dp)
-                                .clickable { selectedUser = id },
-                            colors = CardDefaults.cardColors(
-                                containerColor = Panel
-                            )
-                        ) {
-                            Row(
-                                Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.AccountCircle,
-                                    null,
-                                    tint = Blue
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(id, color = Color.White)
-                            }
-                        }
-                    }
-                }
-
-            } else {
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        selectedUser = ""
-                    }) {
-                        Icon(
-                            Icons.Default.ArrowBack,
-                            null,
-                            tint = Color.White
-                        )
-                    }
                     Column {
-                        Text(selectedUser, color = Color.White)
-                        Text("شناسه مخاطب", color = Color.Gray)
+                        Text("P2P", color = Neon, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                        Text("پیام‌رسان شخصی تو", color = TextMuted, fontSize = 12.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(name, color = TextMain, fontWeight = FontWeight.SemiBold)
+                        Text(handle, color = Neon, fontSize = 12.sp)
                     }
                 }
 
-                HorizontalDivider(color = Panel)
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                ) {
-                    items(chats[selectedUser] ?: emptyList()) { item ->
+                Row(Modifier.fillMaxSize().padding(start = 14.dp, end = 10.dp, bottom = 14.dp)) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                    ) {
+                        if (showSearch) {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                placeholder = { Text("جست‌وجوی گفتگو") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                colors = fieldColors()
+                            )
+                        }
                         Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement =
-                                if (item.mine) Arrangement.End
-                                else Arrangement.Start
+                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                Modifier.padding(5.dp)
-                                    .background(
-                                        if (item.mine) Blue else Panel,
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .padding(12.dp)
-                            ) {
-                                Text(item.text, color = Color.White)
+                            listOf("همه", "خصوصی", "گروه‌ها", "کانال‌ها").forEach { label ->
+                                Surface(color = Surface2, shape = RoundedCornerShape(30.dp)) {
+                                    Text(label, color = if (label == "همه") Neon else TextMuted,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        Text("گفتگوها", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 10.dp))
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(chats.filter {
+                                query.isBlank() || it.title.contains(query, true) || it.handle.contains(query, true)
+                            }) { chat ->
+                                ChatRow(chat) { activeChat = chat }
+                            }
+                        }
+                        Surface(
+                            color = Color(0xFF0D2438),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("اتصال نزدیک", color = Neon, fontWeight = FontWeight.Bold)
+                                Text("کشف دستگاه‌های اطراف در نسخه بعدی فعال می‌شود.", color = TextMuted, fontSize = 11.sp)
                             }
                         }
                     }
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = message,
-                        onValueChange = { message = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("پیام بنویس...") }
-                    )
-
-                    IconButton(onClick = {
-                        if (message.isNotBlank()) {
-                            chats[selectedUser] =
-                                (chats[selectedUser] ?: emptyList()) +
-                                ChatMessage(message.trim(), true)
-                            message = ""
-                        }
-                    }) {
-                        Icon(
-                            Icons.Default.Send,
-                            null,
-                            tint = Blue
-                        )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        Modifier.width(54.dp).fillMaxHeight()
+                            .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+                            .background(Surface2),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        RailButton(Icons.Default.Search, "جست‌وجو") { showSearch = !showSearch }
+                        RailButton(Icons.Default.Add, "گفتگوی جدید") { showAdd = true }
+                        RailButton(Icons.Default.Settings, "تنظیمات") { showSettings = true }
                     }
                 }
             }
         }
+    }
 
-        if (showProfile) {
-            AlertDialog(
-                onDismissRequest = {
-                    showProfile = false
-                },
-                containerColor = Panel,
-                title = {
-                    Text("ساخت پروفایل P2P")
-                },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { nameInput = it },
-                            label = { Text("نام شما") },
-                            singleLine = true
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = idInput,
-                            onValueChange = { idInput = it },
-                            label = { Text("شناسه اختصاصی شما") },
-                            placeholder = { Text("مثلاً ALI-2026") },
-                            singleLine = true
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        if (nameInput.isNotBlank() &&
-                            idInput.isNotBlank() &&
-                            !idInput.contains(" ")
-                        ) {
-                            myName = nameInput.trim()
-                            myId = idInput.trim()
-                            prefs.edit()
-                                .putString("name", myName)
-                                .putString("id", myId)
-                                .apply()
-                            showProfile = false
-                        }
-                    }) {
-                        Text("ذخیره پروفایل")
-                    }
+    if (showAdd) {
+        var newId by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("گفتگوی جدید", color = TextMain) },
+            text = {
+                Column {
+                    Text("شناسه مخاطب را وارد کن؛ در این نسخه فقط گفتگوی نمایشی ساخته می‌شود.", color = TextMuted)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(newId, { newId = it }, label = { Text("شناسه مثل @ali") }, singleLine = true, colors = fieldColors())
                 }
-            )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = newId.trim().let { if (it.startsWith("@")) it else "@$it" }
+                    if (id.length > 1) {
+                        val item = DemoChat(id.removePrefix("@"), id, "گفتگوی تازه", "خصوصی")
+                        chats.add(0, item)
+                        activeChat = item
+                    }
+                    showAdd = false
+                }) { Text("ایجاد", color = Neon) }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("انصراف") } },
+            containerColor = Surface
+        )
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("تنظیمات P2P", color = TextMain) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("حساب: $name", color = TextMain)
+                    Text("شناسه محلی: $handle", color = Neon)
+                    Text("نسخه فعلی نمایشی است؛ ورود امن، بازیابی حساب و ارتباط شبکه‌ای هنوز پیاده‌سازی نشده‌اند.", color = TextMuted)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("بستن", color = Neon) } },
+            containerColor = Surface
+        )
+    }
+}
+
+@Composable
+private fun RegisterScreen(onRegister: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var handle by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(horizontal = 26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("P2P", color = Neon, fontSize = 42.sp, fontWeight = FontWeight.Black)
+        Text("شروع یک ارتباط تازه", color = TextMuted, modifier = Modifier.padding(bottom = 24.dp))
+        OutlinedTextField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true, colors = fieldColors())
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(handle, { handle = it }, modifier = Modifier.fillMaxWidth(), label = { Text("شناسه کاربری؛ مثل soheil") }, singleLine = true, colors = fieldColors())
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), label = { Text("رمز عبور (نمایشی)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = fieldColors())
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(confirm, { confirm = it }, modifier = Modifier.fillMaxWidth(), label = { Text("تکرار رمز عبور") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = fieldColors())
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = {
+                val clean = handle.trim().removePrefix("@").lowercase()
+                error = when {
+                    name.isBlank() -> "نام را وارد کن."
+                    !clean.matches(Regex("[a-z0-9_]{3,20}")) -> "شناسه باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد."
+                    password.length < 6 -> "رمز نمایشی باید حداقل ۶ نویسه باشد."
+                    password != confirm -> "تکرار رمز با رمز عبور یکسان نیست."
+                    else -> ""
+                }
+                if (error.isBlank()) onRegister(name.trim(), "@$clean")
+            },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Neon, contentColor = Bg),
+            shape = RoundedCornerShape(16.dp)
+        ) { Text("ساخت پروفایل نمایشی", fontWeight = FontWeight.Bold) }
+        Text(
+            "توجه: این فرم هنوز حساب واقعی نمی‌سازد. شناسه یکتا و بازیابی پس از حذف برنامه به سرور امن نیاز دارد.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp,
+            modifier = Modifier.padding(top = 16.dp)
+        )
+    }
+}
+
+@Composable
+private fun ChatRow(chat: DemoChat, onClick: () -> Unit) {
+    Surface(
+        color = Surface,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
+    ) {
+        Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF123B59)), contentAlignment = Alignment.Center) {
+                Text(chat.title.take(1), color = Neon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(chat.title, color = TextMain, fontWeight = FontWeight.SemiBold)
+                Text(chat.handle, color = Neon, fontSize = 11.sp)
+                Text(chat.preview, color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (chat.unread > 0) {
+                Box(Modifier.size(22.dp).clip(CircleShape).background(Neon), contentAlignment = Alignment.Center) {
+                    Text(chat.unread.toString(), color = Bg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun ChatScreen(
+    chat: DemoChat,
+    messages: List<String>,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onSend: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(
+            Modifier.fillMaxWidth().background(Surface).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = Neon) }
+            Column {
+                Text(chat.title, color = TextMain, fontWeight = FontWeight.Bold)
+                Text(chat.handle, color = Neon, fontSize = 11.sp)
+            }
+        }
+        Text("پیش‌نمایش محلی — پیام‌ها به مخاطب ارسال نمی‌شوند", color = Color(0xFFFFC56B), fontSize = 11.sp,
+            modifier = Modifier.fillMaxWidth().padding(12.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(messages) { message ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(color = Color(0xFF123B59), shape = RoundedCornerShape(16.dp)) {
+                        Text(message, color = TextMain, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f),
+                placeholder = { Text("پیام بنویس...") }, shape = RoundedCornerShape(18.dp),
+                colors = fieldColors()
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onSend, modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)) {
+                Icon(Icons.Default.Send, null, tint = Bg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(46.dp)) {
+        Icon(icon, contentDescription = label, tint = Neon, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Neon,
+    unfocusedBorderColor = Color(0xFF29435B),
+    focusedLabelColor = Neon,
+    unfocusedLabelColor = TextMuted,
+    cursorColor = Neon,
+    focusedTextColor = TextMain,
+    unfocusedTextColor = TextMain
+)
