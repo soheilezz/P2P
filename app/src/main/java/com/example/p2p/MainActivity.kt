@@ -26,10 +26,7 @@ private val Bg = Color(0xFF080D17)
 private val Panel = Color(0xFF172438)
 private val Blue = Color(0xFF2196F3)
 
-data class ChatMessage(
-    val text: String,
-    val mine: Boolean
-)
+data class ChatMessage(val text: String, val mine: Boolean)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,32 +37,108 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun P2PApp() {
-    var myId by remember { mutableStateOf("P2P-1001") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("P2P_PROFILE", 0)
+    }
+
+    var myName by remember {
+        mutableStateOf(prefs.getString("name", "") ?: "")
+    }
+    var myId by remember {
+        mutableStateOf(prefs.getString("id", "") ?: "")
+    }
+
+    var nameInput by remember { mutableStateOf(myName) }
+    var idInput by remember { mutableStateOf(myId) }
+    var showProfile by remember { mutableStateOf(myId.isBlank()) }
+
     var searchId by remember { mutableStateOf("") }
     var selectedUser by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
     val chats = remember {
-        mutableStateMapOf<String, MutableList<ChatMessage>>()
+        mutableStateMapOf<String, List<ChatMessage>>()
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Blue)) {
         Column(
-            Modifier.fillMaxSize().background(Bg).padding(18.dp)
+            Modifier.fillMaxSize()
+                .background(Bg)
+                .padding(18.dp)
         ) {
             if (selectedUser.isEmpty()) {
 
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "P2P",
+                            color = Blue,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "پیام‌رسان خصوصی",
+                            color = Color.LightGray
+                        )
+                    }
+
+                    IconButton(onClick = {
+                        nameInput = myName
+                        idInput = myId
+                        showProfile = true
+                    }) {
+                        Icon(
+                            Icons.Default.AccountCircle,
+                            "Profile",
+                            tint = Blue,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Panel
+                    )
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("پروفایل من", color = Color.White)
+                        Text(
+                            myName.ifBlank { "نام خود را تنظیم کن" },
+                            color = Color.LightGray
+                        )
+                        Text(
+                            "ID: ${myId.ifBlank { "تنظیم نشده" }}",
+                            color = Blue
+                        )
+                        TextButton(onClick = {
+                            nameInput = myName
+                            idInput = myId
+                            showProfile = true
+                        }) {
+                            Text("ویرایش پروفایل")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+
                 Text(
-                    "P2P",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Blue
+                    "پیدا کردن دوستان",
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold
                 )
 
-                Text("شناسه من: $myId", color = Color.LightGray)
-
-                Spacer(Modifier.height(25.dp))
+                Spacer(Modifier.height(12.dp))
 
                 OutlinedTextField(
                     value = searchId,
@@ -74,32 +147,37 @@ fun P2PApp() {
                         error = ""
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("شناسه کاربر را وارد کن") },
-                    placeholder = { Text("مثلاً P2P-2002") },
+                    label = { Text("شناسه دوستت را وارد کن") },
+                    placeholder = { Text("مثلاً ALI-2026") },
                     singleLine = true,
                     trailingIcon = {
                         Icon(Icons.Default.Search, null)
                     }
                 )
 
-                Spacer(Modifier.height(10.dp))
-
                 Button(
                     onClick = {
-                        val id = searchId.trim()
-                        if (id.isNotEmpty() && id != myId) {
-                            selectedUser = id
-                            chats.putIfAbsent(id, mutableListOf())
-                            error = ""
-                        } else {
-                            error = "شناسه معتبر وارد کن"
+                        val target = searchId.trim()
+                        when {
+                            target.isBlank() ->
+                                error = "شناسه را وارد کن"
+
+                            target.equals(myId, true) ->
+                                error = "این شناسه متعلق به خودت است"
+
+                            else -> {
+                                chats.putIfAbsent(target, emptyList())
+                                selectedUser = target
+                                error = ""
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
+                        .padding(top = 10.dp)
                 ) {
                     Icon(Icons.Default.Search, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("جست‌وجو و شروع گفتگو")
+                    Text("جست‌وجو و شروع چت")
                 }
 
                 if (error.isNotEmpty()) {
@@ -111,24 +189,13 @@ fun P2PApp() {
                 Text(
                     "گفتگوهای من",
                     color = Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 20.sp
                 )
-
-                Spacer(Modifier.height(12.dp))
-
-                if (chats.isEmpty()) {
-                    Text(
-                        "هنوز گفتگویی نداری. شناسه یک نفر را جست‌وجو کن.",
-                        color = Color.Gray
-                    )
-                }
 
                 LazyColumn {
                     items(chats.keys.toList()) { id ->
                         Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth()
                                 .padding(vertical = 5.dp)
                                 .clickable { selectedUser = id },
                             colors = CardDefaults.cardColors(
@@ -154,41 +221,38 @@ fun P2PApp() {
             } else {
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selectedUser = "" }) {
+                    IconButton(onClick = {
+                        selectedUser = ""
+                    }) {
                         Icon(
                             Icons.Default.ArrowBack,
-                            "Back",
+                            null,
                             tint = Color.White
                         )
                     }
-
                     Column {
-                        Text(
-                            selectedUser,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text("گفتگو", color = Color.Gray, fontSize = 12.sp)
+                        Text(selectedUser, color = Color.White)
+                        Text("شناسه مخاطب", color = Color.Gray)
                     }
                 }
 
                 HorizontalDivider(color = Panel)
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 15.dp)
+                    modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    items(chats[selectedUser]?.toList() ?: emptyList()) { item ->
+                    items(chats[selectedUser] ?: emptyList()) { item ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (item.mine)
-                                Arrangement.End else Arrangement.Start
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                if (item.mine) Arrangement.End
+                                else Arrangement.Start
                         ) {
                             Box(
-                                Modifier.padding(vertical = 5.dp)
+                                Modifier.padding(5.dp)
                                     .background(
                                         if (item.mine) Blue else Panel,
-                                        RoundedCornerShape(15.dp)
+                                        RoundedCornerShape(14.dp)
                                     )
                                     .padding(12.dp)
                             ) {
@@ -203,29 +267,73 @@ fun P2PApp() {
                         value = message,
                         onValueChange = { message = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("پیام بنویس...") },
-                        singleLine = true
+                        placeholder = { Text("پیام بنویس...") }
                     )
 
-                    IconButton(
-                        onClick = {
-                            if (message.isNotBlank()) {
-                                val list = chats[selectedUser]?.toMutableList()
-                                    ?: mutableListOf()
-                                list.add(ChatMessage(message.trim(), true))
-                                chats[selectedUser] = list
-                                message = ""
-                            }
+                    IconButton(onClick = {
+                        if (message.isNotBlank()) {
+                            chats[selectedUser] =
+                                (chats[selectedUser] ?: emptyList()) +
+                                ChatMessage(message.trim(), true)
+                            message = ""
                         }
-                    ) {
+                    }) {
                         Icon(
                             Icons.Default.Send,
-                            "Send",
+                            null,
                             tint = Blue
                         )
                     }
                 }
             }
+        }
+
+        if (showProfile) {
+            AlertDialog(
+                onDismissRequest = {
+                    showProfile = false
+                },
+                containerColor = Panel,
+                title = {
+                    Text("ساخت پروفایل P2P")
+                },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = nameInput,
+                            onValueChange = { nameInput = it },
+                            label = { Text("نام شما") },
+                            singleLine = true
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = idInput,
+                            onValueChange = { idInput = it },
+                            label = { Text("شناسه اختصاصی شما") },
+                            placeholder = { Text("مثلاً ALI-2026") },
+                            singleLine = true
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (nameInput.isNotBlank() &&
+                            idInput.isNotBlank() &&
+                            !idInput.contains(" ")
+                        ) {
+                            myName = nameInput.trim()
+                            myId = idInput.trim()
+                            prefs.edit()
+                                .putString("name", myName)
+                                .putString("id", myId)
+                                .apply()
+                            showProfile = false
+                        }
+                    }) {
+                        Text("ذخیره پروفایل")
+                    }
+                }
+            )
         }
     }
 }
