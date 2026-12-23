@@ -334,64 +334,176 @@ private fun ChatRow(chat: DemoChat, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatScreen(
-    chat: DemoChat,
-    messages: List<String>,
-    draft: String,
-    onDraftChange: (String) -> Unit,
-    onBack: () -> Unit,
-    onSend: () -> Unit
-) {
-    Column(Modifier.fillMaxSize().background(Bg)) {
-        Row(
-            Modifier.fillMaxWidth().background(Surface).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = Neon) }
-            Column {
-                Text(chat.title, color = TextMain, fontWeight = FontWeight.Bold)
-                Text(chat.handle, color = Neon, fontSize = 11.sp)
-            }
+private fun RegisterScreen(onRegister: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var handle by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().background(Bg).padding(26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("P2P", color = Neon, fontSize = 42.sp, fontWeight = FontWeight.Black)
+        Text("ساخت حساب واقعی", color = TextMuted)
+
+        Spacer(Modifier.height(20.dp))
+
+        OutlinedTextField(
+            name, { name = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("نام نمایشی") },
+            colors = fieldColors()
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            handle, { handle = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("شناسه مثل soheil") },
+            colors = fieldColors()
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            password, { password = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("رمز عبور") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            colors = fieldColors()
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            confirm, { confirm = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("تکرار رمز عبور") },
+            visualTransformation = PasswordVisualTransformation(),
+            colors = fieldColors()
+        )
+
+        if (error.isNotBlank()) {
+            Text(error, color = Color.Red, modifier = Modifier.padding(8.dp))
         }
-        Text("پیش‌نمایش محلی — پیام‌ها به مخاطب ارسال نمی‌شوند", color = Color(0xFFFFC56B), fontSize = 11.sp,
-            modifier = Modifier.fillMaxWidth().padding(12.dp))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(messages) { message ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Surface(color = Color(0xFF123B59), shape = RoundedCornerShape(16.dp)) {
-                        Text(message, color = TextMain, modifier = Modifier.padding(12.dp))
+
+        Spacer(Modifier.height(16.dp))
+
+        Button(
+            enabled = !loading,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = {
+                val clean = handle.trim().removePrefix("@").lowercase()
+
+                when {
+                    name.trim().length < 2 ->
+                        error = "نام را درست وارد کن."
+
+                    !clean.matches(Regex("[a-z0-9_]{3,24}")) ->
+                        error = "شناسه باید ۳ تا ۲۴ حرف انگلیسی، عدد یا _ باشد."
+
+                    password.length < 10 ->
+                        error = "رمز باید حداقل ۱۰ نویسه باشد."
+
+                    password != confirm ->
+                        error = "رمزها یکسان نیستند."
+
+                    else -> {
+                        error = ""
+                        loading = true
+
+                        Thread {
+                            var success = false
+                            var result = "اتصال به سرور برقرار نشد."
+
+                            try {
+                                val url = URL(
+                                    "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev/api/register"
+                                )
+
+                                val connection =
+                                    url.openConnection() as HttpURLConnection
+
+                                connection.requestMethod = "POST"
+                                connection.connectTimeout = 15000
+                                connection.readTimeout = 15000
+                                connection.doOutput = true
+
+                                connection.setRequestProperty(
+                                    "Content-Type",
+                                    "application/json"
+                                )
+
+                                val body = JSONObject()
+                                    .put("name", name.trim())
+                                    .put("handle", clean)
+                                    .put("password", password)
+                                    .toString()
+
+                                connection.outputStream.use {
+                                    it.write(body.toByteArray(Charsets.UTF_8))
+                                }
+
+                                val code = connection.responseCode
+
+                                val stream =
+                                    if (code in 200..299)
+                                        connection.inputStream
+                                    else
+                                        connection.errorStream
+
+                                val response = stream
+                                    ?.bufferedReader()
+                                    ?.use { it.readText() }
+                                    .orEmpty()
+
+                                val json = JSONObject(response)
+
+                                success = code in 200..299 &&
+                                    json.optBoolean("ok")
+
+                                result = if (success) {
+                                    "ثبت‌نام موفق بود!"
+                                } else {
+                                    json.optString(
+                                        "error",
+                                        "ثبت‌نام ناموفق بود."
+                                    )
+                                }
+
+                                connection.disconnect()
+
+                            } catch (e: Exception) {
+                                result = "خطای اتصال: ${e.message ?: "نامشخص"}"
+                            }
+
+                            Handler(Looper.getMainLooper()).post {
+                                loading = false
+
+                                if (success) {
+                                    onRegister(name.trim(), "@$clean")
+                                } else {
+                                    error = result
+                                }
+                            }
+                        }.start()
                     }
                 }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f),
-                placeholder = { Text("پیام بنویس...") }, shape = RoundedCornerShape(18.dp),
-                colors = fieldColors()
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Neon,
+                contentColor = Bg
             )
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onSend, modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)) {
-                Icon(Icons.Default.Send, null, tint = Bg)
-            }
+        ) {
+            Text(
+                if (loading) "در حال ثبت‌نام..." else "ثبت‌نام واقعی"
+            )
         }
     }
 }
-
-@Composable
-private fun RailButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(46.dp)) {
-        Icon(icon, contentDescription = label, tint = Neon, modifier = Modifier.size(24.dp))
-    }
-}
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Neon,
-    unfocusedBorderColor = Color(0xFF29435B),
-    focusedLabelColor = Neon,
-    unfocusedLabelColor = TextMuted,
-    cursorColor = Neon,
-    focusedTextColor = TextMain,
-    unfocusedTextColor = TextMain
-)
