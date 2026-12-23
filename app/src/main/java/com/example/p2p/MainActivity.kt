@@ -240,10 +240,12 @@ fun RegisterScreen(
                                     success = true
                                     serverMessage = "ثبت‌نام موفق بود"
                                 } else {
-                                    serverMessage = responseJson.optString(
-                                        "error",
-                                        "ثبت‌نام انجام نشد"
-                                    )
+                                    serverMessage = responseJson.optString("error", "ثبت‌نام انجام نشد") +
+    if (responseJson.has("details")) {
+        "\nجزئیات: " + responseJson.optString("details")
+    } else {
+        ""
+    }
                                 }
 
                             } catch (e: Exception) {
