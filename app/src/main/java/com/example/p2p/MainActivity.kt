@@ -555,10 +555,10 @@ fun HomeScreen(
                 Spacer(Modifier.height(6.dp))
 
                 Text(
-                    "@$handle",
-                    color = NeonBlue,
-                    fontSize = 15.sp
-                )
+    "@${handle.trim().trimStart('@')}",
+    color = NeonBlue,
+    fontSize = 15.sp
+)
             }
         }
 
