@@ -28,131 +28,59 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-private const val SERVER_URL =
-    "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
-
+private const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
 private val DarkBackground = Color(0xFF080D18)
 private val CardBackground = Color(0xFF111C2E)
 private val NeonBlue = Color(0xFF168BFF)
 private val TextWhite = Color(0xFFEAF2FF)
 private val GrayText = Color(0xFF9BAAC0)
 
-private fun cleanHandle(value: String): String =
-    value.trim().lowercase().removePrefix("@").trim()
+private fun cleanHandle(value: String) = value.trim().lowercase().removePrefix("@").trim()
+private fun shownHandle(value: String) = "@" + cleanHandle(value)
 
-private fun shownHandle(value: String): String =
-    "@" + cleanHandle(value)
-
-private fun apiRequest(
-    path: String,
-    method: String = "GET",
-    token: String? = null,
-    body: JSONObject? = null
-): JSONObject {
-    val connection = URL("$SERVER_URL$path")
-        .openConnection() as HttpURLConnection
-
+private fun apiRequest(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject {
+    val c = URL("$SERVER_URL$path").openConnection() as HttpURLConnection
     try {
-        connection.requestMethod = method
-        connection.connectTimeout = 20000
-        connection.readTimeout = 20000
-        connection.setRequestProperty("Content-Type", "application/json")
-
-        if (!token.isNullOrBlank()) {
-            connection.setRequestProperty("Authorization", "Bearer $token")
-        }
-
+        c.requestMethod = method
+        c.connectTimeout = 20000
+        c.readTimeout = 20000
+        c.setRequestProperty("Content-Type", "application/json")
+        if (!token.isNullOrBlank()) c.setRequestProperty("Authorization", "Bearer $token")
         if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use {
-                it.write(body.toString().toByteArray(Charsets.UTF_8))
-            }
+            c.doOutput = true
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         }
-
-        val status = connection.responseCode
-        val stream = if (status in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        }
-        val response = stream?.bufferedReader()?.use { it.readText() } ?: ""
-        val result = if (response.isNotBlank()) JSONObject(response) else JSONObject()
-
-        if (status !in 200..299) {
-            throw Exception(result.optString("error", "خطای سرور: $status"))
-        }
+        val status = c.responseCode
+        val stream = if (status in 200..299) c.inputStream else c.errorStream
+        val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        val result = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        if (status !in 200..299) throw Exception(result.optString("error", "خطای سرور: $status"))
         return result
-    } finally {
-        connection.disconnect()
-    }
+    } finally { c.disconnect() }
 }
 
-data class Conversation(
-    val handle: String,
-    val name: String,
-    val lastMessage: String,
-    val createdAt: String,
-    val isMine: Boolean
-)
-
-data class ChatMessage(
-    val id: Long,
-    val from: String,
-    val body: String,
-    val createdAt: String
-)
-
+data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
-
         setContent {
             MaterialTheme {
-                var token by remember {
-                    mutableStateOf(prefs.getString("token", "") ?: "")
-                }
-                var name by remember {
-                    mutableStateOf(prefs.getString("name", "") ?: "")
-                }
-                var handle by remember {
-                    mutableStateOf(prefs.getString("handle", "") ?: "")
-                }
-                var selectedUser by remember { mutableStateOf("") }
-
+                var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
+                var name by remember { mutableStateOf(prefs.getString("name", "") ?: "") }
+                var handle by remember { mutableStateOf(prefs.getString("handle", "") ?: "") }
+                var selectedChat by remember { mutableStateOf("") }
                 if (token.isBlank()) {
-                    AuthScreen { newToken, newName, newHandle ->
-                        token = newToken
-                        name = newName
-                        handle = newHandle
-                        prefs.edit()
-                            .putString("token", newToken)
-                            .putString("name", newName)
-                            .putString("handle", newHandle)
-                            .apply()
+                    AuthScreen { t, n, h ->
+                        token=t; name=n; handle=h
+                        prefs.edit().putString("token",t).putString("name",n).putString("handle",h).apply()
                     }
-                } else if (selectedUser.isNotBlank()) {
-                    ChatScreen(
-                        token = token,
-                        myHandle = handle,
-                        otherHandle = selectedUser,
-                        onBack = { selectedUser = "" }
-                    )
+                } else if (selectedChat.isNotBlank()) {
+                    ChatScreen(token, handle, selectedChat) { selectedChat="" }
                 } else {
-                    HomeScreen(
-                        name = name,
-                        handle = handle,
-                        token = token,
-                        onOpenChat = { selectedUser = cleanHandle(it) },
-                        onLogout = {
-                            prefs.edit().clear().apply()
-                            token = ""
-                            name = ""
-                            handle = ""
-                            selectedUser = ""
-                        }
-                    )
+                    HomeScreen(name, handle, token, onOpenChat={selectedChat=cleanHandle(it)}, onProfileName={name=it}, onLogout={
+                        prefs.edit().clear().apply(); token=""; name=""; handle=""; selectedChat=""
+                    })
                 }
             }
         }
@@ -325,266 +253,313 @@ fun HomeScreen(
     handle: String,
     token: String,
     onOpenChat: (String) -> Unit,
+    onProfileName: (String) -> Unit,
     onLogout: () -> Unit
 ) {
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var searchHandle by remember { mutableStateOf("") }
-    var searchMessage by remember { mutableStateOf("") }
-    var searchLoading by remember { mutableStateOf(false) }
-    var foundHandle by remember { mutableStateOf("") }
-    var foundName by remember { mutableStateOf("") }
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var tab by remember { mutableStateOf("چت‌ها") }
+    var search by remember { mutableStateOf("") }
+    var searchInfo by remember { mutableStateOf("") }
     var conversations by remember { mutableStateOf(listOf<Conversation>()) }
-    var conversationsLoading by remember { mutableStateOf(false) }
-    var conversationsError by remember { mutableStateOf("") }
+    var groups by remember { mutableStateOf(listOf<JSONObject>()) }
+    var channels by remember { mutableStateOf(listOf<JSONObject>()) }
+    var telegrams by remember { mutableStateOf(listOf<JSONObject>()) }
+    var profileName by remember { mutableStateOf(name) }
+    var myUserId by remember { mutableIntStateOf(0) }
+    var activeCanPost by remember { mutableStateOf(false) }
+    var bio by remember { mutableStateOf("") }
+    var avatarUrl by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var dialog by remember { mutableStateOf("") }
+    var titleInput by remember { mutableStateOf("") }
+    var descriptionInput by remember { mutableStateOf("") }
+    var visibility by remember { mutableStateOf("public") }
+    var telegramInput by remember { mutableStateOf("") }
+    var activeKind by remember { mutableStateOf("") }
+    var activeId by remember { mutableStateOf(0) }
+    var activeTitle by remember { mutableStateOf("") }
+    var activePosts by remember { mutableStateOf(listOf<JSONObject>()) }
+    var activeTelegramPosts by remember { mutableStateOf(listOf<JSONObject>()) }
+    var activeTelegramName by remember { mutableStateOf("") }
+    var detailInput by remember { mutableStateOf("") }
 
-    fun loadConversations() {
-        conversationsLoading = true
+    fun refresh() {
         Thread {
-            var loaded = listOf<Conversation>()
-            var error = ""
+            var conv=listOf<Conversation>(); var gs=listOf<JSONObject>(); var cs=listOf<JSONObject>(); var ts=listOf<JSONObject>()
+            var prof=JSONObject(); var err=""
             try {
-                val result = apiRequest(
-                    path = "/api/conversations",
-                    token = token
-                )
-                val array = result.optJSONArray("conversations") ?: JSONArray()
-                val list = mutableListOf<Conversation>()
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val peer = cleanHandle(item.optString("handle"))
-                    if (peer.isBlank()) continue
-                    list.add(
-                        Conversation(
-                            handle = peer,
-                            name = item.optString("name", peer),
-                            lastMessage = item.optString("last_message"),
-                            createdAt = item.optString("created_at"),
-                            isMine = item.optBoolean("is_mine")
-                        )
-                    )
-                }
-                loaded = list
-            } catch (e: Exception) {
-                error = e.message ?: "خطا در دریافت گفتگوها"
-            }
-            mainHandler.post {
-                conversationsLoading = false
-                if (error.isBlank()) {
-                    conversations = loaded
-                    conversationsError = ""
-                } else {
-                    conversationsError = error
-                }
+                val cr=apiRequest("/api/conversations",token=token).optJSONArray("conversations") ?: JSONArray()
+                conv=(0 until cr.length()).mapNotNull { i -> cr.optJSONObject(i)?.let {
+                    Conversation(cleanHandle(it.optString("handle")),it.optString("name"),it.optString("last_message"),it.optBoolean("is_mine"))
+                } }
+                val ga=apiRequest("/api/groups",token=token).optJSONArray("groups") ?: JSONArray()
+                gs=(0 until ga.length()).mapNotNull { ga.optJSONObject(it) }
+                val ca=apiRequest("/api/channels",token=token).optJSONArray("channels") ?: JSONArray()
+                cs=(0 until ca.length()).mapNotNull { ca.optJSONObject(it) }
+                val ta=apiRequest("/api/telegram/channels",token=token).optJSONArray("channels") ?: JSONArray()
+                ts=(0 until ta.length()).mapNotNull { ta.optJSONObject(it) }
+                prof=apiRequest("/api/me",token=token).optJSONObject("user") ?: JSONObject()
+            } catch(e:Exception) { err=e.message ?: "خطا در دریافت اطلاعات" }
+            handler.post {
+                conversations=conv; groups=gs; channels=cs; telegrams=ts
+                if (prof.has("display_name")) profileName=prof.optString("display_name",name)
+                myUserId=prof.optInt("id",0)
+                bio=prof.optString("bio",bio); avatarUrl=prof.optString("avatar_url",avatarUrl)
+                error=err
             }
         }.start()
     }
 
-    LaunchedEffect(token) {
-        loadConversations()
-        while (true) {
-            delay(15000)
-            loadConversations()
+    fun createItem(kind: String) {
+        val t=titleInput.trim(); val d=descriptionInput.trim()
+        if(t.length<2) { error="عنوان باید حداقل ۲ حرف باشد"; return }
+        busy=true
+        Thread {
+            var err=""
+            try {
+                val body=JSONObject().put("title",t).put("description",d)
+                val route=if(kind=="group") "/api/groups" else "/api/channels"
+                if(kind=="channel") body.put("visibility",visibility)
+                apiRequest(route,"POST",token,body)
+            } catch(e:Exception) { err=e.message ?: "خطا" }
+            handler.post { busy=false; dialog=""; titleInput=""; descriptionInput=""; error=err; refresh() }
+        }.start()
+    }
+
+    fun openDetail(kind:String, item:JSONObject) {
+        activeKind=kind; activeId=item.optInt("id"); activeTitle=item.optString("title")
+        activeCanPost = kind=="group" || item.optInt("owner_id")==myUserId
+        if(kind=="group") {
+            Thread {
+                var list=listOf<JSONObject>(); var err=""
+                try {
+                    val a=apiRequest("/api/groups/${activeId}/messages",token=token).optJSONArray("messages") ?: JSONArray()
+                    list=(0 until a.length()).mapNotNull { a.optJSONObject(it) }
+                } catch(e:Exception){err=e.message ?: "خطا"}
+                handler.post { activePosts=list; error=err; dialog="detail" }
+            }.start()
+        } else {
+            Thread {
+                var list=listOf<JSONObject>(); var err=""
+                try {
+                    val a=apiRequest("/api/channels/${activeId}/posts",token=token).optJSONArray("posts") ?: JSONArray()
+                    list=(0 until a.length()).mapNotNull { a.optJSONObject(it) }
+                } catch(e:Exception){err=e.message ?: "خطا"}
+                handler.post { activePosts=list; error=err; dialog="detail" }
+            }.start()
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize()
-            .background(DarkBackground)
-            .padding(horizontal = 18.dp, vertical = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("P2P", color = NeonBlue, fontSize = 34.sp)
-            TextButton(onClick = onLogout) {
-                Text("خروج", color = GrayText)
+    fun sendDetail() {
+        val text=detailInput.trim(); if(text.isBlank()) return
+        val kind=activeKind; val id=activeId
+        Thread {
+            var err=""
+            try {
+                val route=if(kind=="group") "/api/groups/$id/messages" else "/api/channels/$id/posts"
+                apiRequest(route,"POST",token,JSONObject().put("body",text))
+                val key=if(kind=="group") "messages" else "posts"
+                val arr=apiRequest(route,token=token).optJSONArray(key) ?: JSONArray()
+                val list=(0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                handler.post { activePosts=list; detailInput=""; error="" }
+            } catch(e:Exception){err=e.message ?: "خطا"; handler.post { error=err }}
+        }.start()
+    }
+
+    fun saveProfile() {
+        busy=true
+        Thread {
+            var err=""
+            try {
+                apiRequest("/api/profile","POST",token,JSONObject().put("name",profileName).put("bio",bio).put("avatar_url",avatarUrl))
+            } catch(e:Exception){err=e.message ?: "خطا"}
+            handler.post { busy=false; error=if(err.isBlank()) "پروفایل ذخیره شد" else err; if(err.isBlank()) onProfileName(profileName) }
+        }.start()
+    }
+
+    fun addTelegram() {
+        val raw=telegramInput.trim(); if(raw.isBlank()){error="آدرس کانال را وارد کنید";return}
+        busy=true
+        Thread {
+            var err=""
+            try { apiRequest("/api/telegram/channels","POST",token,JSONObject().put("url",raw)) }
+            catch(e:Exception){err=e.message ?: "خطا"}
+            handler.post { busy=false; dialog=""; telegramInput=""; error=err; refresh() }
+        }.start()
+    }
+
+    fun readTelegram(item:JSONObject) {
+        val user=item.optString("channel_username")
+        Thread {
+            var list=listOf<JSONObject>(); var err=""
+            try {
+                val enc=URLEncoder.encode(user,"UTF-8")
+                val a=apiRequest("/api/telegram/posts?username=$enc",token=token).optJSONArray("posts") ?: JSONArray()
+                list=(0 until a.length()).mapNotNull { a.optJSONObject(it) }
+            } catch(e:Exception){err=e.message ?: "خطا"}
+            handler.post { activeTelegramName=user; activeTelegramPosts=list; error=err; dialog="telegram_detail" }
+        }.start()
+    }
+
+    LaunchedEffect(token) { refresh(); while(true){delay(20000);refresh()} }
+
+    Column(Modifier.fillMaxSize().background(DarkBackground)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=18.dp, vertical=12.dp), verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("P2P",color=NeonBlue,fontSize=30.sp)
+                Text("پیام‌رسان شما",color=GrayText,fontSize=11.sp)
             }
+            Text(shownHandle(handle),color=TextWhite)
+            TextButton(onClick=onLogout){Text("خروج",color=GrayText)}
         }
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardBackground),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(18.dp)) {
-                Text("سلام $name", color = TextWhite, fontSize = 21.sp)
-                Spacer(Modifier.height(5.dp))
-                Text(shownHandle(handle), color = NeonBlue, fontSize = 15.sp)
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-        Text("جست‌وجوی کاربران", color = TextWhite, fontSize = 20.sp)
-        Spacer(Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = searchHandle,
-            onValueChange = {
-                searchHandle = it
-                foundHandle = ""
-                foundName = ""
-                searchMessage = ""
-            },
-            label = { Text("شناسه کاربر") },
-            placeholder = { Text("مثلاً soheil123") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-
-        Spacer(Modifier.height(10.dp))
-        Button(
-            enabled = !searchLoading,
-            onClick = {
-                val query = cleanHandle(searchHandle)
-                when {
-                    query.isBlank() -> searchMessage = "شناسه را وارد کنید"
-                    query == cleanHandle(handle) ->
-                        searchMessage = "این شناسه متعلق به خودتان است"
-                    !query.matches(Regex("[a-z0-9_]{3,24}")) ->
-                        searchMessage = "شناسه نامعتبر است"
-                    else -> {
-                        searchLoading = true
-                        searchMessage = "در حال جست‌وجو..."
-                        Thread {
-                            var error = ""
-                            var peer = ""
-                            var peerName = ""
-                            try {
-                                val encoded = URLEncoder.encode(query, "UTF-8")
-                                val result = apiRequest(
-                                    path = "/api/users/search?handle=$encoded",
-                                    token = token
-                                )
-                                val user = result.optJSONObject("user") ?: result
-                                peer = cleanHandle(user.optString("handle"))
-                                peerName = user.optString(
-                                    "name",
-                                    user.optString("display_name", peer)
-                                )
-                                if (peer.isBlank()) error = "کاربری با این شناسه پیدا نشد"
-                            } catch (e: Exception) {
-                                error = e.message ?: "خطا در جست‌وجو"
-                            }
-                            mainHandler.post {
-                                searchLoading = false
-                                if (error.isBlank()) {
-                                    foundHandle = peer
-                                    foundName = peerName
-                                    searchMessage = "کاربر پیدا شد"
-                                } else {
-                                    searchMessage = error
-                                }
-                            }
-                        }.start()
+        if(error.isNotBlank()) Text(error,color=if(error.contains("ذخیره")||error.contains("موفق")) NeonBlue else Color(0xFFFF7777),modifier=Modifier.padding(horizontal=16.dp),fontSize=12.sp)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when(tab) {
+                "چت‌ها" -> Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
+                    Text("گفتگوهای خصوصی",color=TextWhite,fontSize=21.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(search,{search=it;searchInfo=""},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("جست‌وجوی شناسه کاربر")})
+                    Button(onClick={
+                        val q=cleanHandle(search)
+                        if(q.isBlank()) searchInfo="شناسه را وارد کنید" else {
+                            busy=true
+                            Thread {
+                                var found="";var err=""
+                                try { val u=apiRequest("/api/users/search?handle="+URLEncoder.encode(q,"UTF-8"),token=token).optJSONObject("user") ?: JSONObject(); found=cleanHandle(u.optString("handle")) }
+                                catch(e:Exception){err=e.message ?: "کاربر پیدا نشد"}
+                                handler.post { busy=false; if(found.isNotBlank()) onOpenChat(found) else searchInfo=err }
+                            }.start()
+                        }
+                    },modifier=Modifier.fillMaxWidth(),enabled=!busy){Text("جست‌وجو و شروع چت")}
+                    if(searchInfo.isNotBlank()) Text(searchInfo,color=GrayText)
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text("گفتگوها",color=TextWhite,fontSize=19.sp,modifier=Modifier.weight(1f))
+                        TextButton(onClick={refresh()}){Text("تازه‌سازی",color=NeonBlue)}
                     }
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            if (searchLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Color.White
-                )
-            } else Text("جست‌وجو")
-        }
-
-        if (searchMessage.isNotBlank()) {
-            Spacer(Modifier.height(7.dp))
-            Text(searchMessage, color = NeonBlue, fontSize = 13.sp)
-        }
-
-        if (foundHandle.isNotBlank()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardBackground),
-                modifier = Modifier.fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .clickable { onOpenChat(foundHandle) }
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(foundName, color = TextWhite)
-                        Text(shownHandle(foundHandle), color = GrayText)
-                    }
-                    Text("شروع گفتگو", color = NeonBlue)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("گفتگوها", color = TextWhite, fontSize = 21.sp)
-            TextButton(onClick = { loadConversations() }) {
-                Text("تازه‌سازی", color = NeonBlue)
-            }
-        }
-
-        when {
-            conversationsLoading && conversations.isEmpty() -> {
-                Box(Modifier.fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = NeonBlue)
-                }
-            }
-            conversationsError.isNotBlank() && conversations.isEmpty() -> {
-                Text(conversationsError, color = Color(0xFFFF7777))
-            }
-            conversations.isEmpty() -> {
-                Text(
-                    "هنوز گفتگویی ندارید. شناسه یک کاربر را جست‌وجو کنید و پیام بدهید؛ گفتگو بعد از ارسال پیام اینجا نمایش داده می‌شود.",
-                    color = GrayText,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    items(conversations, key = { it.handle }) { conversation ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = CardBackground),
-                            shape = RoundedCornerShape(15.dp),
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(vertical = 5.dp)
-                                .clickable { onOpenChat(conversation.handle) }
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        conversation.name.ifBlank { shownHandle(conversation.handle) },
-                                        color = TextWhite,
-                                        fontSize = 17.sp
-                                    )
-                                    Text(shownHandle(conversation.handle), color = NeonBlue, fontSize = 12.sp)
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(
-                                        (if (conversation.isMine) "شما: " else "") +
-                                            conversation.lastMessage,
-                                        color = GrayText,
-                                        fontSize = 13.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                                Text("›", color = NeonBlue, fontSize = 28.sp)
+                    if(conversations.isEmpty()) Text("هنوز گفتگویی ندارید.",color=GrayText)
+                    LazyColumn { items(conversations,key={it.handle}) { c ->
+                        Card(Modifier.fillMaxWidth().padding(vertical=4.dp).clickable{onOpenChat(c.handle)},colors=CardDefaults.cardColors(containerColor=CardBackground)) {
+                            Column(Modifier.padding(14.dp)) {
+                                Text(c.name.ifBlank{shownHandle(c.handle)},color=TextWhite,fontSize=16.sp)
+                                Text(shownHandle(c.handle),color=NeonBlue,fontSize=12.sp)
+                                Text((if(c.isMine)"شما: " else "")+c.lastMessage,color=GrayText,maxLines=1,fontSize=13.sp)
                             }
+                        }
+                    } }
+                }
+                "گروه‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("گروه‌های من",color=TextWhite,fontSize=21.sp,modifier=Modifier.weight(1f));Button(onClick={dialog="create_group";titleInput="";descriptionInput=""}){Text("ساخت گروه")}}
+                    LazyColumn { items(groups,key={it.optInt("id")}) { g ->
+                        Card(Modifier.fillMaxWidth().padding(vertical=5.dp).clickable{openDetail("group",g)},colors=CardDefaults.cardColors(containerColor=CardBackground)) {
+                            Column(Modifier.padding(15.dp)){Text(g.optString("title"),color=TextWhite,fontSize=17.sp);Text(g.optString("description"),color=GrayText);Text("${g.optInt("member_count")} عضو",color=NeonBlue,fontSize=12.sp)}
+                        }
+                    } }
+                    if(groups.isEmpty()) Text("هنوز گروهی نساخته‌اید.",color=GrayText)
+                }
+                "کانال‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("کانال‌ها",color=TextWhite,fontSize=21.sp,modifier=Modifier.weight(1f));Button(onClick={dialog="create_channel";titleInput="";descriptionInput=""}){Text("ساخت کانال")}}
+                    LazyColumn { items(channels,key={it.optInt("id")}) { c ->
+                        Card(Modifier.fillMaxWidth().padding(vertical=5.dp).clickable{openDetail("channel",c)},colors=CardDefaults.cardColors(containerColor=CardBackground)) {
+                            Column(Modifier.padding(15.dp)){Text(c.optString("title"),color=TextWhite,fontSize=17.sp);Text(c.optString("description"),color=GrayText);Text(if(c.optString("visibility")=="private")"خصوصی" else "عمومی",color=NeonBlue,fontSize=12.sp)}
+                        }
+                    } }
+                    if(channels.isEmpty()) Text("هنوز کانالی ندارید.",color=GrayText)
+                }
+                "تلگرام" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically){Text("کانال‌های تلگرام",color=TextWhite,fontSize=20.sp,modifier=Modifier.weight(1f));Button(onClick={dialog="add_telegram";telegramInput=""}){Text("افزودن")}}
+                    Text("فقط کانال‌های عمومی قابل پیش‌نمایش هستند.",color=GrayText,fontSize=12.sp)
+                    LazyColumn { items(telegrams,key={it.optInt("id")}) { t ->
+                        Card(Modifier.fillMaxWidth().padding(vertical=5.dp).clickable{readTelegram(t)},colors=CardDefaults.cardColors(containerColor=CardBackground)) {
+                            Column(Modifier.padding(14.dp)){Text(t.optString("title").ifBlank{"@"+t.optString("channel_username")},color=TextWhite);Text(t.optString("channel_url"),color=NeonBlue,fontSize=12.sp);Text("نمایش پست‌های عمومی",color=GrayText,fontSize=12.sp)}
+                        }
+                    } }
+                    if(telegrams.isEmpty()) Text("هنوز کانال تلگرامی اضافه نکرده‌اید.",color=GrayText)
+                }
+                "پروفایل" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
+                    Text("پروفایل من",color=TextWhite,fontSize=22.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Card(colors=CardDefaults.cardColors(containerColor=CardBackground),modifier=Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(shownHandle(handle),color=NeonBlue,fontSize=16.sp)
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(profileName,{profileName=it},modifier=Modifier.fillMaxWidth(),label={Text("نام نمایشی")},singleLine=true)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(bio,{bio=it},modifier=Modifier.fillMaxWidth(),label={Text("درباره من")},minLines=3)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(avatarUrl,{avatarUrl=it},modifier=Modifier.fillMaxWidth(),label={Text("آدرس عکس پروفایل")},singleLine=true)
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick={saveProfile()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("ذخیره پروفایل")}
                         }
                     }
                 }
             }
         }
+        Row(Modifier.fillMaxWidth().background(CardBackground).padding(vertical=6.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+            listOf("چت‌ها","گروه‌ها","کانال‌ها","تلگرام","پروفایل").forEach { label ->
+                TextButton(onClick={tab=label;error=""}) { Text(label,color=if(tab==label) NeonBlue else GrayText,fontSize=11.sp) }
+            }
+        }
+    }
+
+    if(dialog=="create_group" || dialog=="create_channel") {
+        val isGroup=dialog=="create_group"
+        AlertDialog(onDismissRequest={dialog=""},
+            title={Text(if(isGroup)"ساخت گروه" else "ساخت کانال")},
+            text={Column {
+                OutlinedTextField(titleInput,{titleInput=it},label={Text("عنوان")},singleLine=true)
+                OutlinedTextField(descriptionInput,{descriptionInput=it},label={Text("توضیحات")})
+                if(!isGroup) Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("نوع:",color=TextWhite)
+                    TextButton(onClick={visibility="public"}){Text("عمومی",color=if(visibility=="public")NeonBlue else GrayText)}
+                    TextButton(onClick={visibility="private"}){Text("خصوصی",color=if(visibility=="private")NeonBlue else GrayText)}
+                }
+            }},
+            confirmButton={TextButton(onClick={createItem(if(isGroup)"group" else "channel")},enabled=!busy){Text("ایجاد")}},
+            dismissButton={TextButton(onClick={dialog=""}){Text("انصراف")}})
+    }
+    if(dialog=="add_telegram") {
+        AlertDialog(onDismissRequest={dialog=""},title={Text("افزودن کانال تلگرام")},
+            text={OutlinedTextField(telegramInput,{telegramInput=it},label={Text("لینک عمومی یا @username")},singleLine=true)},
+            confirmButton={TextButton(onClick={addTelegram},enabled=!busy){Text("افزودن")}},
+            dismissButton={TextButton(onClick={dialog=""}){Text("انصراف")}})
+    }
+    if(dialog=="detail") {
+        val isGroup=activeKind=="group"
+        AlertDialog(onDismissRequest={dialog=""},title={Text(activeTitle)},
+            text={Column(Modifier.heightIn(max=440.dp)) {
+                LazyColumn(Modifier.weight(1f,false)) {
+                    items(activePosts) { p ->
+                        Column(Modifier.fillMaxWidth().padding(vertical=5.dp)) {
+                            Text(p.optString("display_name").ifBlank{p.optString("handle")},color=NeonBlue,fontSize=11.sp)
+                            Text(p.optString("body"),color=TextWhite)
+                            Divider(color=GrayText.copy(alpha=.2f))
+                        }
+                    }
+                }
+                if(activeCanPost) {
+                    OutlinedTextField(detailInput,{detailInput=it},label={Text(if(isGroup)"پیام گروه" else "متن پست جدید")},modifier=Modifier.fillMaxWidth())
+                    TextButton(onClick={sendDetail()}){Text(if(isGroup)"ارسال پیام" else "انتشار پست",color=NeonBlue)}
+                } else if(!isGroup) {
+                    Text("این کانال فقط برای مشاهده است؛ انتشار پست فقط برای مدیر امکان‌پذیر است.",color=GrayText,fontSize=12.sp)
+                }
+            }},
+            confirmButton={TextButton(onClick={dialog=""}){Text("بستن")}})
+    }
+    if(dialog=="telegram_detail") {
+        AlertDialog(onDismissRequest={dialog=""},title={Text("پست‌های @$activeTelegramName")},
+            text={LazyColumn(Modifier.heightIn(max=480.dp)) {
+                items(activeTelegramPosts) { p ->
+                    Column(Modifier.fillMaxWidth().padding(vertical=7.dp)) {
+                        Text(p.optString("date"),color=GrayText,fontSize=10.sp)
+                        Text(p.optString("text").ifBlank{p.optString("url")},color=TextWhite)
+                        Divider(color=GrayText.copy(alpha=.2f))
+                    }
+                }
+                if(activeTelegramPosts.isEmpty()) item { Text("پستی دریافت نشد؛ ممکن است کانال خصوصی باشد یا تلگرام دسترسی را محدود کرده باشد.",color=GrayText) }
+            }},
+            confirmButton={TextButton(onClick={dialog=""}){Text("بستن")}})
     }
 }
 
