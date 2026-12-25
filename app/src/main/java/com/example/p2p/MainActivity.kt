@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,21 +13,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import android.graphics.BitmapFactory
 
 private const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
 private val DarkBackground = Color(0xFF080D18)
@@ -59,6 +68,27 @@ private fun apiRequest(path: String, method: String = "GET", token: String? = nu
     } finally { c.disconnect() }
 }
 
+@Composable
+fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
+    var bitmap by remember(url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = if (url.startsWith("https://") || url.startsWith("http://")) {
+            withContext(Dispatchers.IO) {
+                try { URL(url).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }
+                catch (_: Exception) { null }
+            }
+        } else null
+    }
+    if (bitmap != null) {
+        Image(bitmap = bitmap!!, contentDescription = label, modifier = Modifier.size(size),
+            contentScale = ContentScale.Crop)
+    } else {
+        Box(Modifier.size(size).background(Color(0xFF174A78), CircleShape),contentAlignment=Alignment.Center) {
+            Text(label.trim().take(1).ifBlank{"?"},color=Color.White,fontSize=16.sp)
+        }
+    }
+}
+
 data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean)
 data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String)
 class MainActivity : ComponentActivity() {
@@ -66,7 +96,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = NeonBlue, onPrimary = Color.White,
+                    background = DarkBackground, onBackground = TextWhite,
+                    surface = CardBackground, onSurface = TextWhite,
+                    surfaceVariant = Color(0xFF1B2A40), onSurfaceVariant = TextWhite
+                )
+            ) {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                 var name by remember { mutableStateOf(prefs.getString("name", "") ?: "") }
                 var handle by remember { mutableStateOf(prefs.getString("handle", "") ?: "") }
@@ -405,6 +442,13 @@ fun HomeScreen(
 
     LaunchedEffect(token) { refresh(); while(true){delay(20000);refresh()} }
 
+    BackHandler(enabled = dialog.isNotBlank() || tab != "چت‌ها") {
+        when {
+            dialog.isNotBlank() -> dialog = ""
+            tab != "چت‌ها" -> tab = "چت‌ها"
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(DarkBackground)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=18.dp, vertical=12.dp), verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -483,7 +527,14 @@ fun HomeScreen(
                     Spacer(Modifier.height(12.dp))
                     Card(colors=CardDefaults.cardColors(containerColor=CardBackground),modifier=Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
-                            Text(shownHandle(handle),color=NeonBlue,fontSize=16.sp)
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                RemoteAvatar(avatarUrl, profileName, 64.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(profileName,color=TextWhite,fontSize=18.sp)
+                                    Text(shownHandle(handle),color=NeonBlue,fontSize=13.sp)
+                                }
+                            }
                             Spacer(Modifier.height(12.dp))
                             OutlinedTextField(profileName,{profileName=it},modifier=Modifier.fillMaxWidth(),label={Text("نام نمایشی")},singleLine=true)
                             Spacer(Modifier.height(8.dp))
@@ -528,39 +579,78 @@ fun HomeScreen(
     }
     if(dialog=="detail") {
         val isGroup=activeKind=="group"
-        AlertDialog(onDismissRequest={dialog=""},title={Text(activeTitle)},
-            text={Column(Modifier.heightIn(max=440.dp)) {
-                LazyColumn(Modifier.weight(1f,false)) {
-                    items(activePosts) { p ->
-                        Column(Modifier.fillMaxWidth().padding(vertical=5.dp)) {
-                            Text(p.optString("display_name").ifBlank{p.optString("handle")},color=NeonBlue,fontSize=11.sp)
-                            Text(p.optString("body"),color=TextWhite)
-                            Divider(color=GrayText.copy(alpha=.2f))
+        Column(Modifier.fillMaxSize().background(DarkBackground)) {
+            Row(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={dialog=""}) { Text("‹",color=NeonBlue,fontSize=28.sp) }
+                Column(Modifier.weight(1f)) {
+                    Text(activeTitle,color=TextWhite,fontSize=19.sp)
+                    Text(if(isGroup) "گفتگوی گروهی" else "کانال",color=GrayText,fontSize=12.sp)
+                }
+                TextButton(onClick={
+                    Thread {
+                        try {
+                            val route=if(isGroup) "/api/groups/$activeId/messages" else "/api/channels/$activeId/posts"
+                            val key=if(isGroup) "messages" else "posts"
+                            val a=apiRequest(route,token=token).optJSONArray(key) ?: JSONArray()
+                            val list=(0 until a.length()).mapNotNull{a.optJSONObject(it)}
+                            handler.post { activePosts=list }
+                        } catch(e:Exception) { handler.post { error=e.message ?: "خطا" } }
+                    }.start()
+                }) { Text("↻",color=NeonBlue,fontSize=20.sp) }
+            }
+            if(error.isNotBlank()) Text(error,color=Color(0xFFFF7777),modifier=Modifier.padding(10.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),contentPadding=PaddingValues(vertical=12.dp)) {
+                items(activePosts) { post ->
+                    Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.Top) {
+                        RemoteAvatar(post.optString("avatar_url"),
+                            post.optString("display_name").ifBlank { post.optString("handle") }, 38.dp)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(post.optString("display_name").ifBlank { post.optString("handle") }.ifBlank { "کاربر" },
+                                color=NeonBlue,fontSize=12.sp)
+                            Text(post.optString("body"),color=TextWhite,fontSize=15.sp)
+                            Text(post.optString("created_at"),color=GrayText,fontSize=10.sp)
+                        }
+                    }
+                    Divider(color=GrayText.copy(alpha=.2f))
+                }
+                if(activePosts.isEmpty()) item { Text("هنوز پیامی منتشر نشده است.",color=GrayText) }
+            }
+            if(activeCanPost) {
+                Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    OutlinedTextField(detailInput,{detailInput=it},modifier=Modifier.weight(1f),
+                        placeholder={Text(if(isGroup)"پیام گروه..." else "متن پست...")},maxLines=4)
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick={sendDetail()},enabled=detailInput.isNotBlank()) { Text(if(isGroup)"ارسال" else "انتشار") }
+                }
+            } else if(!isGroup) {
+                Text("فقط صاحب کانال می‌تواند پست منتشر کند.",color=GrayText,
+                    modifier=Modifier.fillMaxWidth().background(CardBackground).padding(14.dp))
+            }
+        }
+    }
+    if(dialog=="telegram_detail") {
+        Column(Modifier.fillMaxSize().background(DarkBackground)) {
+            Row(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={dialog=""}) { Text("‹",color=NeonBlue,fontSize=28.sp) }
+                Text("پست‌های @$activeTelegramName",color=TextWhite,fontSize=18.sp)
+            }
+            LazyColumn(Modifier.fillMaxSize().padding(14.dp),contentPadding=PaddingValues(bottom=20.dp)) {
+                items(activeTelegramPosts) { post ->
+                    Card(Modifier.fillMaxWidth().padding(vertical=6.dp),colors=CardDefaults.cardColors(containerColor=CardBackground)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(post.optString("date"),color=GrayText,fontSize=11.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(post.optString("text").ifBlank{post.optString("url")},color=TextWhite,fontSize=15.sp)
+                            if(post.optString("url").isNotBlank()) Text(post.optString("url"),color=NeonBlue,fontSize=12.sp)
                         }
                     }
                 }
-                if(activeCanPost) {
-                    OutlinedTextField(detailInput,{detailInput=it},label={Text(if(isGroup)"پیام گروه" else "متن پست جدید")},modifier=Modifier.fillMaxWidth())
-                    TextButton(onClick={sendDetail()}){Text(if(isGroup)"ارسال پیام" else "انتشار پست",color=NeonBlue)}
-                } else if(!isGroup) {
-                    Text("این کانال فقط برای مشاهده است؛ انتشار پست فقط برای مدیر امکان‌پذیر است.",color=GrayText,fontSize=12.sp)
+                if(activeTelegramPosts.isEmpty()) item {
+                    Text("پستی دریافت نشد؛ ممکن است کانال خصوصی باشد یا تلگرام دسترسی را محدود کرده باشد.",color=GrayText)
                 }
-            }},
-            confirmButton={TextButton(onClick={dialog=""}){Text("بستن")}})
-    }
-    if(dialog=="telegram_detail") {
-        AlertDialog(onDismissRequest={dialog=""},title={Text("پست‌های @$activeTelegramName")},
-            text={LazyColumn(Modifier.heightIn(max=480.dp)) {
-                items(activeTelegramPosts) { p ->
-                    Column(Modifier.fillMaxWidth().padding(vertical=7.dp)) {
-                        Text(p.optString("date"),color=GrayText,fontSize=10.sp)
-                        Text(p.optString("text").ifBlank{p.optString("url")},color=TextWhite)
-                        Divider(color=GrayText.copy(alpha=.2f))
-                    }
-                }
-                if(activeTelegramPosts.isEmpty()) item { Text("پستی دریافت نشد؛ ممکن است کانال خصوصی باشد یا تلگرام دسترسی را محدود کرده باشد.",color=GrayText) }
-            }},
-            confirmButton={TextButton(onClick={dialog=""}){Text("بستن")}})
+            }
+        }
     }
 }
 
@@ -572,6 +662,7 @@ fun ChatScreen(
     onBack: () -> Unit
 ) {
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    BackHandler { onBack() }
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
