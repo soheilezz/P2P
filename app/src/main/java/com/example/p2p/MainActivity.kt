@@ -60,6 +60,7 @@ private fun apiRequest(path: String, method: String = "GET", token: String? = nu
 }
 
 data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean)
+data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -522,7 +523,7 @@ fun HomeScreen(
     if(dialog=="add_telegram") {
         AlertDialog(onDismissRequest={dialog=""},title={Text("افزودن کانال تلگرام")},
             text={OutlinedTextField(telegramInput,{telegramInput=it},label={Text("لینک عمومی یا @username")},singleLine=true)},
-            confirmButton={TextButton(onClick={addTelegram},enabled=!busy){Text("افزودن")}},
+            confirmButton={TextButton(onClick={ addTelegram() },enabled=!busy){Text("افزودن")}},
             dismissButton={TextButton(onClick={dialog=""}){Text("انصراف")}})
     }
     if(dialog=="detail") {
