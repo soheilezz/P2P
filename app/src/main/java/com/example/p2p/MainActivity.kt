@@ -8,6 +8,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -39,11 +53,11 @@ import java.net.URLEncoder
 import android.graphics.BitmapFactory
 
 private const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
-private val DarkBackground = Color(0xFF080D18)
-private val CardBackground = Color(0xFF111C2E)
-private val NeonBlue = Color(0xFF168BFF)
-private val TextWhite = Color(0xFFEAF2FF)
-private val GrayText = Color(0xFF9BAAC0)
+private val DarkBackground = Color(0xFF07071A)
+private val CardBackground = Color(0xFF12102B)
+private val NeonBlue = Color(0xFF8B5CF6)
+private val TextWhite = Color(0xFFF1EEFF)
+private val GrayText = Color(0xFF9D97C4)
 
 private fun cleanHandle(value: String) = value.trim().lowercase().removePrefix("@").trim()
 private fun shownHandle(value: String) = "@" + cleanHandle(value)
@@ -83,14 +97,24 @@ fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
     if (bitmap != null) {
         Image(bitmap = bitmap!!, contentDescription = label, modifier = Modifier.size(size), contentScale = ContentScale.Crop)
     } else {
-        Box(Modifier.size(size).background(Color(0xFF174A78), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).background(Color(0xFF3B2A8C), CircleShape), contentAlignment = Alignment.Center) {
             Text(label.trim().take(1).ifBlank { "?" }, color = Color.White, fontSize = 16.sp)
         }
     }
 }
 
-data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean)
-data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String)
+data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean,
+    val unread: Int = 0, val online: Boolean = false, val avatar: String = "")
+data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String,
+    val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "")
+
+private val Online = Color(0xFF22D36B)
+
+/** Server times are UTC; shown in the phone's own zone. */
+private fun clockText(iso: String): String = runCatching {
+    java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm"))
+}.getOrDefault("")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,8 +125,9 @@ class MainActivity : ComponentActivity() {
                 primary = NeonBlue, onPrimary = Color.White,
                 background = DarkBackground, onBackground = TextWhite,
                 surface = CardBackground, onSurface = TextWhite,
-                surfaceVariant = Color(0xFF1B2A40), onSurfaceVariant = TextWhite
+                surfaceVariant = Color(0xFF1D1940), onSurfaceVariant = TextWhite
             )) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                 var name by remember { mutableStateOf(prefs.getString("name", "") ?: "") }
                 var handle by remember { mutableStateOf(prefs.getString("handle", "") ?: "") }
@@ -119,6 +144,7 @@ class MainActivity : ComponentActivity() {
                         onProfileName = { name = it }, onLogout = {
                             prefs.edit().clear().apply(); token = ""; name = ""; handle = ""; selectedChat = ""
                         })
+                }
                 }
             }
         }
@@ -240,7 +266,8 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             try {
                 val cr = apiRequest("/api/conversations", token = token).optJSONArray("conversations") ?: JSONArray()
                 conv = (0 until cr.length()).mapNotNull { i -> cr.optJSONObject(i)?.let {
-                    Conversation(cleanHandle(it.optString("handle")), it.optString("name"), it.optString("last_message"), it.optBoolean("is_mine"))
+                    Conversation(cleanHandle(it.optString("handle")), it.optString("name"), it.optString("last_message"), it.optBoolean("is_mine"),
+                        it.optInt("unread"), it.optBoolean("online"), it.optString("avatar_url"))
                 } }
                 val ga = apiRequest("/api/groups", token = token).optJSONArray("groups") ?: JSONArray()
                 gs = (0 until ga.length()).mapNotNull { ga.optJSONObject(it) }
@@ -367,39 +394,55 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
-                "چت‌ها" -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                    Text("گفتگوهای خصوصی", color = TextWhite, fontSize = 21.sp)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(search, { search = it; searchInfo = "" }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text("جست‌وجوی شناسه کاربر") })
-                    Button(onClick = {
-                        val q = cleanHandle(search)
-                        if (q.isBlank()) searchInfo = "شناسه را وارد کنید" else {
-                            busy = true
-                            Thread {
-                                var found = ""; var err = ""
-                                try {
-                                    val u = apiRequest("/api/users/search?handle=" + URLEncoder.encode(q, "UTF-8"), token = token).optJSONObject("user") ?: JSONObject()
-                                    found = cleanHandle(u.optString("handle"))
-                                } catch (e: Exception) { err = e.message ?: "کاربر پیدا نشد" }
-                                handler.post { busy = false; if (found.isNotBlank()) onOpenChat(found) else searchInfo = err }
-                            }.start()
+                "چت‌ها" -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+                    var found by remember { mutableStateOf(listOf<JSONObject>()) }
+                    val clipboard = LocalClipboardManager.current
+                    LaunchedEffect(search) {
+                        if (cleanHandle(search).length < 2) { found = emptyList(); return@LaunchedEffect }
+                        delay(400)
+                        found = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val a = apiRequest("/api/users/find?q=" + URLEncoder.encode(cleanHandle(search), "UTF-8"), token = token).getJSONArray("users")
+                                (0 until a.length()).map { a.getJSONObject(it) }
+                            }.getOrDefault(emptyList())
                         }
-                    }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("جست‌وجو و شروع چت") }
-                    if (searchInfo.isNotBlank()) Text(searchInfo, color = GrayText)
-                    Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("گفتگوها", color = TextWhite, fontSize = 19.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { refresh() }) { Text("تازه‌سازی", color = NeonBlue) }
                     }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(CardBackground)
+                        .border(1.dp, NeonBlue.copy(alpha = .35f), RoundedCornerShape(24.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(62.dp).clip(CircleShape)) { RemoteAvatar(avatarUrl, profileName, 62.dp) }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(profileName, color = TextWhite, fontSize = 19.sp)
+                            Text(shownHandle(handle) + "  ⧉", color = GrayText, fontSize = 13.sp,
+                                modifier = Modifier.clickable { clipboard.setText(AnnotatedString(shownHandle(handle))) })
+                            Text("● آنلاین", color = Online, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { tab = "پروفایل" }) { Text("پروفایل", color = NeonBlue) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        shape = RoundedCornerShape(30.dp), placeholder = { Text("جستجوی کاربر با شناسه…") },
+                        trailingIcon = { Icon(Icons.Default.Search, null, tint = NeonBlue) })
+                    found.forEach { u ->
+                        Text(u.optString("name") + "  @" + u.optString("handle"), color = NeonBlue,
+                            modifier = Modifier.fillMaxWidth().clickable { search = ""; onOpenChat(u.optString("handle")) }.padding(10.dp))
+                    }
+                    Spacer(Modifier.height(10.dp))
                     if (conversations.isEmpty()) Text("هنوز گفتگویی ندارید.", color = GrayText)
-                    LazyColumn { items(conversations, key = { it.handle }) { c ->
-                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onOpenChat(c.handle) },
-                            colors = CardDefaults.cardColors(containerColor = CardBackground)) {
-                            Column(Modifier.padding(14.dp)) {
-                                Text(c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp)
-                                Text(shownHandle(c.handle), color = NeonBlue, fontSize = 12.sp)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations, key = { it.handle }) { c ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(36.dp)).background(CardBackground)
+                            .clickable { onOpenChat(c.handle) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                Box(Modifier.size(52.dp).clip(CircleShape)) { RemoteAvatar(c.avatar, c.name, 52.dp) }
+                                if (c.online) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(Online, CircleShape))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
                                 Text((if (c.isMine) "شما: " else "") + c.lastMessage, color = GrayText, maxLines = 1, fontSize = 13.sp)
+                            }
+                            if (c.unread > 0) Box(Modifier.background(NeonBlue, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
+                                Text(c.unread.toString(), color = Color.White, fontSize = 12.sp)
                             }
                         }
                     } }
@@ -483,8 +526,13 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             }
         }
         Row(Modifier.fillMaxWidth().background(CardBackground).padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("چت‌ها", "گروه‌ها", "کانال‌ها", "تلگرام", "پروفایل").forEach { label ->
-                TextButton(onClick = { tab = label; error = "" }) { Text(label, color = if (tab == label) NeonBlue else GrayText, fontSize = 11.sp) }
+            listOf("چت‌ها" to Icons.Default.Email, "گروه‌ها" to Icons.Default.Person, "کانال‌ها" to Icons.Default.Notifications,
+                "تلگرام" to Icons.Default.Send, "پروفایل" to Icons.Default.AccountCircle).forEach { (label, icon) ->
+                Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable { tab = label; error = "" }.padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(icon, label, tint = if (tab == label) NeonBlue else GrayText)
+                    Text(label, color = if (tab == label) NeonBlue else GrayText, fontSize = 11.sp)
+                }
             }
         }
     }
@@ -701,87 +749,123 @@ fun MemberManagementPanel(kind: String, itemId: Int, token: String, myHandle: St
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () -> Unit) {
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     BackHandler { onBack() }
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val list = rememberLazyListState()
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
+    var peer by remember { mutableStateOf(JSONObject()) }
+    var readId by remember { mutableLongStateOf(0L) }
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
+    var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    var menuFor by remember { mutableLongStateOf(0L) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
 
-    fun loadMessages() {
-        Thread {
-            var loaded = listOf<ChatMessage>(); var error = ""
-            try {
-                val encoded = URLEncoder.encode(cleanHandle(otherHandle), "UTF-8")
-                val result = apiRequest("/api/messages?with=$encoded&after=0", token = token)
-                val array = result.optJSONArray("messages") ?: JSONArray()
-                loaded = (0 until array.length()).mapNotNull { i ->
-                    val item = array.optJSONObject(i) ?: return@mapNotNull null
-                    ChatMessage(item.optLong("id"), cleanHandle(item.optString("from")),
-                        item.optString("body"), item.optString("created_at"))
-                }
-            } catch (e: Exception) { error = e.message ?: "خطا در دریافت پیام‌ها" }
-            mainHandler.post {
-                if (error.isBlank()) { messages = loaded; errorMessage = "" }
-                else errorMessage = error
+    suspend fun load() {
+        try {
+            val result = withContext(Dispatchers.IO) {
+                apiRequest("/api/messages?with=" + URLEncoder.encode(cleanHandle(otherHandle), "UTF-8"), token = token)
             }
-        }.start()
+            val a = result.optJSONArray("messages") ?: JSONArray()
+            messages = (0 until a.length()).map { i ->
+                val m = a.getJSONObject(i)
+                ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
+                    m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"))
+            }
+            peer = result.optJSONObject("peer") ?: JSONObject()
+            readId = result.optLong("read_id")
+            error = ""
+        } catch (e: Exception) { error = e.message ?: "خطا در دریافت پیام‌ها" }
     }
 
-    LaunchedEffect(otherHandle) { loadMessages(); while (true) { delay(7000); loadMessages() } }
-
-    Column(Modifier.fillMaxSize().background(DarkBackground)) {
-        Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("بازگشت", color = NeonBlue) }
-            Column(Modifier.weight(1f)) {
-                Text(shownHandle(otherHandle), color = TextWhite, fontSize = 18.sp)
-                Text("گفتگوی خصوصی", color = GrayText, fontSize = 12.sp)
-            }
-            TextButton(onClick = { loadMessages() }) { Text("تازه‌سازی", color = NeonBlue) }
+    fun call(path: String, body: JSONObject, done: () -> Unit = {}) {
+        sending = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { apiRequest(path, "POST", token, body) }
+                done()
+                load()
+            } catch (e: Exception) { error = e.message ?: "خطا" }
+            sending = false
         }
-        if (errorMessage.isNotBlank()) Text(errorMessage, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)) {
-            items(messages, key = { it.id }) { msg ->
-                val mine = cleanHandle(msg.from) == cleanHandle(myHandle)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-                    Card(colors = CardDefaults.cardColors(containerColor = if (mine) Color(0xFF123E68) else CardBackground),
-                        modifier = Modifier.widthIn(max = 300.dp).padding(vertical = 4.dp)) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(msg.body, color = TextWhite, fontSize = 15.sp)
-                            if (msg.createdAt.isNotBlank()) {
-                                Spacer(Modifier.height(5.dp))
-                                Text(msg.createdAt, color = GrayText, fontSize = 10.sp)
+    }
+
+    LaunchedEffect(otherHandle) { while (true) { load(); delay(4000) } }
+    LaunchedEffect(messages.lastOrNull()?.id) { if (messages.isNotEmpty() && query.isBlank()) list.scrollToItem(messages.lastIndex) }
+
+    val shown = if (query.isBlank()) messages else messages.filter { it.body.contains(query, ignoreCase = true) }
+
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DarkBackground, Color(0xFF14103A))))) {
+        Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "بازگشت", tint = NeonBlue) }
+            Box(Modifier.size(42.dp).clip(CircleShape)) { RemoteAvatar(peer.optString("avatar_url"), peer.optString("name", otherHandle), 42.dp) }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(peer.optString("name").ifBlank { shownHandle(otherHandle) }, color = TextWhite, fontSize = 17.sp)
+                val online = peer.optBoolean("online")
+                Text(if (online) "آنلاین" else peer.optString("last_seen").let { if (it.isBlank()) shownHandle(otherHandle) else "آخرین بازدید " + clockText(it) },
+                    color = if (online) Online else GrayText, fontSize = 12.sp)
+            }
+            IconButton(onClick = { searching = !searching; query = "" }) { Icon(Icons.Default.Search, "جستجو", tint = NeonBlue) }
+        }
+        if (searching) OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(8.dp), singleLine = true,
+            placeholder = { Text("جستجو در پیام‌ها") })
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(8.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = list,
+            contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(shown, key = { it.id }) { msg ->
+                val mine = msg.from == cleanHandle(myHandle)
+                // In a right-to-left layout Start is the right-hand side.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End) {
+                    Box {
+                        Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp))
+                            .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
+                            .combinedClickable(onClick = {}, onLongClick = { menuFor = msg.id })
+                            .padding(12.dp)) {
+                            if (msg.replyBody.isNotBlank()) Text("↩ " + msg.replyBody, color = GrayText, fontSize = 12.sp, maxLines = 2)
+                            Text(if (msg.deleted) "پیام حذف شد" else msg.body, color = if (msg.deleted) GrayText else TextWhite, fontSize = 15.sp)
+                            val ticks = if (!mine) "" else if (msg.id <= readId) "  ✓✓" else "  ✓"
+                            Text((if (msg.edited && !msg.deleted) "ویرایش شده • " else "") + clockText(msg.createdAt) + ticks,
+                                color = GrayText, fontSize = 10.sp)
+                        }
+                        DropdownMenu(expanded = menuFor == msg.id, onDismissRequest = { menuFor = 0L }) {
+                            if (!msg.deleted) {
+                                DropdownMenuItem(text = { Text("پاسخ") }, onClick = { replyTo = msg; editing = null; menuFor = 0L })
+                                DropdownMenuItem(text = { Text("کپی") }, onClick = { clipboard.setText(AnnotatedString(msg.body)); menuFor = 0L })
+                                if (mine) {
+                                    DropdownMenuItem(text = { Text("ویرایش") }, onClick = { editing = msg; replyTo = null; input = msg.body; menuFor = 0L })
+                                    DropdownMenuItem(text = { Text("حذف برای همه") }, onClick = { menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) })
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(input, { input = it }, placeholder = { Text("پیام خود را بنویسید") },
+        val context = editing ?: replyTo
+        if (context != null) Row(Modifier.fillMaxWidth().background(CardBackground).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text((if (editing != null) "ویرایش: " else "پاسخ به: ") + context.body, color = NeonBlue, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            TextButton(onClick = { if (editing != null) input = ""; editing = null; replyTo = null }) { Text("✕", color = GrayText) }
+        }
+        Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(input, { input = it }, placeholder = { Text("پیام…") }, shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.weight(1f), maxLines = 4)
             Spacer(Modifier.width(8.dp))
-            Button(enabled = !sending && input.isNotBlank(), onClick = {
-                val textToSend = input.trim()
-                if (textToSend.isNotBlank()) {
-                    sending = true; input = ""
-                    Thread {
-                        var error = ""
-                        try {
-                            val body = JSONObject().put("to", cleanHandle(otherHandle)).put("body", textToSend)
-                            apiRequest("/api/messages", "POST", token, body)
-                        } catch (e: Exception) { error = e.message ?: "خطا در ارسال پیام" }
-                        mainHandler.post {
-                            sending = false
-                            if (error.isNotBlank()) { errorMessage = error; input = textToSend }
-                            else { errorMessage = ""; loadMessages() }
-                        }
-                    }.start()
+            FloatingActionButton(containerColor = NeonBlue, onClick = {
+                val text = input.trim()
+                if (text.isNotBlank() && !sending) {
+                    val edit = editing
+                    if (edit != null) call("/api/messages/${edit.id}/edit", JSONObject().put("body", text)) { input = ""; editing = null }
+                    else call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", text).put("reply_to", replyTo?.id ?: 0)) { input = ""; replyTo = null }
                 }
-            }) { Text("ارسال") }
+            }) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
         }
     }
 }
