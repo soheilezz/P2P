@@ -106,7 +106,7 @@ fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
 data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean,
     val unread: Int = 0, val online: Boolean = false, val avatar: String = "")
 data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String,
-    val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "")
+    val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "", val forwardedFrom: String = "")
 
 private val Online = Color(0xFF22D36B)
 
@@ -172,7 +172,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
             OutlinedTextField(name, { name = it }, label = { Text("نام شما") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(12.dp))
         }
-        OutlinedTextField(handle, { handle = cleanHandle(it) }, label = { Text("شناسه کاربری") },
+        OutlinedTextField(handle, { handle = it.filterNot { c -> c.isWhitespace() } }, label = { Text("شناسه کاربری (حروف بزرگ و کوچک فرقی ندارند)") },
             placeholder = { Text("مثلاً soheil123") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(password, { password = it }, label = { Text("رمز عبور") },
@@ -428,6 +428,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             modifier = Modifier.fillMaxWidth().clickable { search = ""; onOpenChat(u.optString("handle")) }.padding(10.dp))
                     }
                     Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = { onOpenChat(handle) }) { Text("🔖 پیام‌های ذخیره‌شده", color = NeonBlue) }
                     if (conversations.isEmpty()) Text("هنوز گفتگویی ندارید.", color = GrayText)
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(36.dp)).background(CardBackground)
@@ -517,7 +518,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth(), label = { Text("درباره من") }, minLines = 3)
                             Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(avatarUrl, { avatarUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("آدرس عکس پروفایل") }, singleLine = true)
+                            AvatarPicker(token) { avatarUrl = it }
                             Spacer(Modifier.height(12.dp))
                             Button(onClick = { saveProfile() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیره پروفایل") }
                         }
@@ -749,6 +750,87 @@ fun MemberManagementPanel(kind: String, itemId: Int, token: String, myHandle: St
     }
 }
 
+@Composable
+private fun ProfileDialog(token: String, handle: String, onClose: () -> Unit) {
+    var user by remember { mutableStateOf(JSONObject()) }
+    LaunchedEffect(handle) {
+        user = withContext(Dispatchers.IO) {
+            runCatching {
+                apiRequest("/api/users/search?handle=" + URLEncoder.encode(cleanHandle(handle), "UTF-8"), token = token).getJSONObject("user")
+            }.getOrDefault(JSONObject())
+        }
+    }
+    AlertDialog(onDismissRequest = onClose, confirmButton = { TextButton(onClick = onClose) { Text("بستن") } },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(130.dp).clip(CircleShape)) { RemoteAvatar(user.optString("avatar_url"), user.optString("name", handle), 130.dp) }
+                Spacer(Modifier.height(12.dp))
+                Text(user.optString("name"), fontSize = 20.sp)
+                Text(shownHandle(handle), color = NeonBlue)
+                Spacer(Modifier.height(8.dp))
+                Text(user.optString("bio").ifBlank { "بیو ندارد" }, color = GrayText)
+            }
+        })
+}
+
+@Composable
+private fun ForwardDialog(token: String, myHandle: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+    var targets by remember { mutableStateOf(listOf(cleanHandle(myHandle) to "🔖 پیام‌های ذخیره‌شده")) }
+    LaunchedEffect(Unit) {
+        val more = withContext(Dispatchers.IO) {
+            runCatching {
+                val a = apiRequest("/api/conversations", token = token).getJSONArray("conversations")
+                (0 until a.length()).map { cleanHandle(a.getJSONObject(it).optString("handle")) to a.getJSONObject(it).optString("name") }
+            }.getOrDefault(emptyList())
+        }
+        targets = (targets + more).distinctBy { it.first }
+    }
+    AlertDialog(onDismissRequest = onClose, confirmButton = { TextButton(onClick = onClose) { Text("لغو") } },
+        title = { Text("فوروارد به") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(targets, key = { it.first }) { (to, name) ->
+                    Text(name, modifier = Modifier.fillMaxWidth().clickable { onPick(to) }.padding(12.dp))
+                }
+            }
+        })
+}
+
+/** Picks a picture from the phone, shrinks it and uploads it as the profile photo. */
+@Composable
+private fun AvatarPicker(token: String, onDone: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf("") }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            note = "در حال ارسال…"
+            try {
+                val link = withContext(Dispatchers.IO) {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    val options = android.graphics.BitmapFactory.Options()
+                    options.inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / 640)
+                    val full = context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, options) }!!
+                    val side = minOf(full.width, full.height)
+                    val square = android.graphics.Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
+                    val small = android.graphics.Bitmap.createScaledBitmap(square, 320, 320, true)
+                    val out = java.io.ByteArrayOutputStream()
+                    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                    val data = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                    apiRequest("/api/avatar", "POST", token, JSONObject().put("data", data)).getString("avatar_url")
+                }
+                onDone(link)
+                note = "عکس ذخیره شد"
+            } catch (e: Exception) { note = e.message ?: "ارسال عکس ناموفق بود" }
+        }
+    }
+    Button(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("انتخاب عکس از گالری") }
+    if (note.isNotBlank()) Text(note, color = GrayText, fontSize = 12.sp)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () -> Unit) {
@@ -767,6 +849,11 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
     var menuFor by remember { mutableLongStateOf(0L) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var showProfile by remember { mutableStateOf(false) }
+    var chatMenu by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf<Boolean?>(null) }
+    var forwarding by remember { mutableStateOf<ChatMessage?>(null) }
+    val saved = cleanHandle(otherHandle) == cleanHandle(myHandle)
 
     suspend fun load() {
         try {
@@ -777,7 +864,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             messages = (0 until a.length()).map { i ->
                 val m = a.getJSONObject(i)
                 ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
-                    m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"))
+                    m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"))
             }
             peer = result.optJSONObject("peer") ?: JSONObject()
             readId = result.optLong("read_id")
@@ -805,15 +892,22 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DarkBackground, Color(0xFF14103A))))) {
         Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "بازگشت", tint = NeonBlue) }
-            Box(Modifier.size(42.dp).clip(CircleShape)) { RemoteAvatar(peer.optString("avatar_url"), peer.optString("name", otherHandle), 42.dp) }
+            Box(Modifier.size(42.dp).clip(CircleShape).clickable { showProfile = true }) { RemoteAvatar(peer.optString("avatar_url"), peer.optString("name", otherHandle), 42.dp) }
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(peer.optString("name").ifBlank { shownHandle(otherHandle) }, color = TextWhite, fontSize = 17.sp)
+            Column(Modifier.weight(1f).clickable { showProfile = true }) {
+                Text(if (saved) "پیام‌های ذخیره‌شده" else peer.optString("name").ifBlank { shownHandle(otherHandle) }, color = TextWhite, fontSize = 17.sp)
                 val online = peer.optBoolean("online")
                 Text(if (online) "آنلاین" else peer.optString("last_seen").let { if (it.isBlank()) shownHandle(otherHandle) else "آخرین بازدید " + clockText(it) },
                     color = if (online) Online else GrayText, fontSize = 12.sp)
             }
             IconButton(onClick = { searching = !searching; query = "" }) { Icon(Icons.Default.Search, "جستجو", tint = NeonBlue) }
+            Box {
+                IconButton(onClick = { chatMenu = true }) { Icon(Icons.Default.MoreVert, "بیشتر", tint = NeonBlue) }
+                DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
+                    DropdownMenuItem(text = { Text("پاک کردن گفتگو برای من") }, onClick = { chatMenu = false; confirmClear = false })
+                    if (!saved) DropdownMenuItem(text = { Text("حذف گفتگو برای هر دو") }, onClick = { chatMenu = false; confirmClear = true })
+                }
+            }
         }
         if (searching) OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(8.dp), singleLine = true,
             placeholder = { Text("جستجو در پیام‌ها") })
@@ -829,6 +923,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
                             .combinedClickable(onClick = {}, onLongClick = { menuFor = msg.id })
                             .padding(12.dp)) {
+                            if (msg.forwardedFrom.isNotBlank()) Text("↪ فوروارد از " + msg.forwardedFrom, color = NeonBlue, fontSize = 12.sp)
                             if (msg.replyBody.isNotBlank()) Text("↩ " + msg.replyBody, color = GrayText, fontSize = 12.sp, maxLines = 2)
                             Text(if (msg.deleted) "پیام حذف شد" else msg.body, color = if (msg.deleted) GrayText else TextWhite, fontSize = 15.sp)
                             val ticks = if (!mine) "" else if (msg.id <= readId) "  ✓✓" else "  ✓"
@@ -838,6 +933,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                         DropdownMenu(expanded = menuFor == msg.id, onDismissRequest = { menuFor = 0L }) {
                             if (!msg.deleted) {
                                 DropdownMenuItem(text = { Text("پاسخ") }, onClick = { replyTo = msg; editing = null; menuFor = 0L })
+                                DropdownMenuItem(text = { Text("فوروارد") }, onClick = { forwarding = msg; menuFor = 0L })
                                 DropdownMenuItem(text = { Text("کپی") }, onClick = { clipboard.setText(AnnotatedString(msg.body)); menuFor = 0L })
                                 if (mine) {
                                     DropdownMenuItem(text = { Text("ویرایش") }, onClick = { editing = msg; replyTo = null; input = msg.body; menuFor = 0L })
@@ -847,6 +943,23 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                         }
                     }
                 }
+            }
+        }
+        if (showProfile) ProfileDialog(token, otherHandle) { showProfile = false }
+        confirmClear?.let { both ->
+            AlertDialog(onDismissRequest = { confirmClear = null },
+                title = { Text(if (both) "حذف برای هر دو؟" else "پاک کردن گفتگو؟") },
+                text = { Text("این کار برگشت ندارد.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmClear = null
+                    call("/api/chats/clear", JSONObject().put("with", cleanHandle(otherHandle)).put("both", both)) { onBack() }
+                }) { Text("بله") } },
+                dismissButton = { TextButton(onClick = { confirmClear = null }) { Text("نه") } })
+        }
+        forwarding?.let { msg ->
+            ForwardDialog(token, myHandle, onClose = { forwarding = null }) { to ->
+                forwarding = null
+                call("/api/messages", JSONObject().put("to", to).put("forward_id", msg.id))
             }
         }
         val context = editing ?: replyTo
