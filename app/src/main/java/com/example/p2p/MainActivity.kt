@@ -42,6 +42,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -95,7 +101,7 @@ fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
         } else null
     }
     if (bitmap != null) {
-        Image(bitmap = bitmap!!, contentDescription = label, modifier = Modifier.size(size), contentScale = ContentScale.Crop)
+        Image(bitmap = bitmap!!, contentDescription = label, modifier = Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
     } else {
         Box(Modifier.size(size).background(Color(0xFF3B2A8C), CircleShape), contentAlignment = Alignment.Center) {
             Text(label.trim().take(1).ifBlank { "?" }, color = Color.White, fontSize = 16.sp)
@@ -303,7 +309,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         }.start()
     }
 
+    var roomReply by remember { mutableStateOf("") }
+
     fun openDetail(kind: String, item: JSONObject) {
+        roomReply = ""
         activeKind = kind; activeId = item.optInt("id"); activeTitle = item.optString("title")
         activeCanPost = kind == "group" || item.optInt("owner_id") == myUserId
         showMembers = false
@@ -320,7 +329,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
     }
 
     fun sendDetail() {
-        val text = detailInput.trim(); if (text.isBlank()) return
+        val typed = detailInput.trim(); if (typed.isBlank()) return
+        val text = if (roomReply.isBlank()) typed else "[[re:" + roomReply + "]]\n" + typed
+        roomReply = ""
         val kind = activeKind; val id = activeId
         Thread {
             var err = ""
@@ -591,23 +602,12 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 MemberManagementPanel(kind = activeKind, itemId = activeId, token = token, myHandle = handle)
             } else {
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp)) {
-                    items(activePosts) { post ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.Top) {
-                            RemoteAvatar(post.optString("avatar_url"),
-                                post.optString("display_name").ifBlank { post.optString("handle") }, 38.dp)
-                            Spacer(Modifier.width(9.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(post.optString("display_name").ifBlank { post.optString("handle") }.ifBlank { "کاربر" },
-                                    color = NeonBlue, fontSize = 12.sp)
-                                MessageBody(post.optString("body"))
-                                Text(post.optString("created_at"), color = GrayText, fontSize = 10.sp)
-                            }
-                        }
-                        Divider(color = GrayText.copy(alpha = .2f))
-                    }
-                    if (activePosts.isEmpty()) item { Text("هنوز پیامی منتشر نشده است.", color = GrayText) }
+                RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
+                    canManage = isGroup || activeCanPost, canReply = activeCanPost,
+                    onReply = { roomReply = it }, onRemoved = { gone -> activePosts = activePosts.filter { it.optLong("id") != gone } })
+                if (roomReply.isNotBlank()) Row(Modifier.fillMaxWidth().background(CardBackground).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("پاسخ به: " + roomReply, color = NeonBlue, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { roomReply = "" }) { Text("✕", color = GrayText) }
                 }
                 if (activeCanPost) {
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -652,8 +652,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             Spacer(Modifier.height(6.dp))
                             val photo = post.optString("photo")
                             val video = post.optString("video")
-                            if (photo.isNotBlank()) { RemoteImage(photo); SaveButton(photo, "telegram.jpg", "image/jpeg") }
-                            if (video.isNotBlank()) { OpenButton("▶ پخش ویدئو", video, "video/mp4"); SaveButton(video, "telegram.mp4", "video/mp4") }
+                            val audio = post.optString("audio")
+                            if (photo.isNotBlank()) RemoteImage(photo)
+                            if (video.isNotBlank()) VideoButton(video)
+                            if (audio.isNotBlank()) VoicePlayer(audio)
                             Text(post.optString("text").ifBlank { post.optString("url") }, color = TextWhite, fontSize = 15.sp)
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = NeonBlue, fontSize = 12.sp)
                         }
@@ -938,6 +940,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             items(shown, key = { it.id }) { msg ->
                 val mine = msg.from == cleanHandle(myHandle)
                 // In a right-to-left layout Start is the right-hand side.
+                SwipeToReply(onReply = { if (!msg.deleted) { replyTo = msg; editing = null } }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End) {
                     Box {
                         Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp))
@@ -952,7 +955,9 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                                 color = GrayText, fontSize = 10.sp)
                         }
                         DropdownMenu(expanded = menuFor == msg.id, onDismissRequest = { menuFor = 0L }) {
+                            DropdownMenuItem(text = { Text("حذف برای من") }, onClick = { menuFor = 0L; call("/api/rooms/private/0/messages/${msg.id}/delete", JSONObject().put("both", false)) })
                             if (!msg.deleted) {
+                                SaveItems(msg.body) { menuFor = 0L }
                                 DropdownMenuItem(text = { Text("پاسخ") }, onClick = { replyTo = msg; editing = null; menuFor = 0L })
                                 DropdownMenuItem(text = { Text("فوروارد") }, onClick = { forwarding = msg; menuFor = 0L })
                                 DropdownMenuItem(text = { Text("کپی") }, onClick = { clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(msg.body)) msg.body.substringAfter('\n', "") else msg.body)); menuFor = 0L })
@@ -963,6 +968,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1009,7 +1015,10 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
 
 private val mediaPattern = Regex("""^\[\[media:([a-f0-9-]{36})\|(image|video|audio|file)\|([^\]|]*)\]\]""")
 
-private fun previewText(body: String): String {
+private val replyPattern = Regex("""^\[\[re:([^\]]*)\]\]\n?""")
+
+private fun previewText(raw: String): String {
+    val body = raw.replaceFirst(replyPattern, "")
     val m = mediaPattern.find(body) ?: return body
     return when (m.groupValues[2]) { "image" -> "🖼 عکس"; "video" -> "🎬 ویدئو"; "audio" -> "🎤 صوت"; else -> "📎 " + m.groupValues[3] }
 }
@@ -1041,13 +1050,16 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    // The hold gesture outlives recompositions, so it must call the newest callback.
+    val latest by rememberUpdatedState(onSend)
     var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
     val voice = remember { java.io.File(context.cacheDir, "voice.m4a") }
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
     fun send(load: suspend () -> Triple<ByteArray, String, String>) {
+        val deliver = latest
         busy = true
         scope.launch {
-            try { val (bytes, name, mime) = load(); onSend(upload(token, bytes, name, mime)) }
+            try { val (bytes, name, mime) = load(); deliver(upload(token, bytes, name, mime)) }
             catch (e: Exception) { toast(e.message ?: "ارسال ناموفق بود") }
             busy = false
         }
@@ -1070,19 +1082,9 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { if (it) toast("حالا دوباره روی میکروفون بزنید") }
 
-    fun toggleRecording() {
-        val running = recorder
-        if (running != null) {
-            recorder = null
-            val ok = runCatching { running.stop() }.isSuccess
-            running.release()
-            if (ok) send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") }
-            return
-        }
-        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            permission.launch(android.Manifest.permission.RECORD_AUDIO)
-            return
-        }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    var cancelling by remember { mutableStateOf(false) }
+    fun startRecording() {
         runCatching {
             @Suppress("DEPRECATION")
             val r = android.media.MediaRecorder()
@@ -1094,20 +1096,52 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
             r.prepare()
             r.start()
             recorder = r
+            startedAt = System.currentTimeMillis()
+            toast("رها کنید: ارسال • انگشت را کنار بکشید: لغو")
         }.onFailure { toast("ضبط صدا شروع نشد") }
+    }
+    fun finishRecording(keep: Boolean) {
+        val running = recorder ?: return
+        recorder = null
+        val ok = runCatching { running.stop() }.isSuccess
+        running.release()
+        val long = System.currentTimeMillis() - startedAt > 700
+        if (keep && ok && long) send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") }
+        else toast(if (!keep) "لغو شد" else "برای ضبط، دکمه را نگه دارید")
     }
     DisposableEffect(Unit) { onDispose { recorder?.release() } }
 
     if (busy) CircularProgressIndicator(Modifier.size(28.dp), color = NeonBlue)
     else {
         Text("📎", fontSize = 24.sp, modifier = Modifier.clickable { picker.launch("*/*") }.padding(6.dp))
-        Text(if (recorder != null) "⏹" else "🎤", fontSize = 24.sp, modifier = Modifier.clickable { toggleRecording() }.padding(6.dp))
+        Text(if (cancelling) "✖" else if (recorder != null) "🔴" else "🎤", fontSize = 26.sp,
+            modifier = Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        return@awaitEachGesture
+                    }
+                    startRecording()
+                    var cancel = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        cancel = (change.position - down.position).getDistance() > 90.dp.toPx()
+                        cancelling = cancel
+                        change.consume()
+                        if (!change.pressed) break
+                    }
+                    cancelling = false
+                    finishRecording(!cancel)
+                }
+            }.padding(8.dp))
     }
 }
 
 @Composable
 private fun RemoteImage(url: String) {
     var image by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var full by remember { mutableStateOf(false) }
     LaunchedEffect(url) {
         image = withContext(Dispatchers.IO) {
             runCatching { java.net.URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
@@ -1115,8 +1149,192 @@ private fun RemoteImage(url: String) {
     }
     val bitmap = image
     if (bitmap == null) Text("در حال دریافت عکس…", color = GrayText, fontSize = 12.sp)
-    else androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.FillWidth,
-        modifier = Modifier.width(260.dp).clip(RoundedCornerShape(12.dp)))
+    else {
+        androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.FillWidth,
+            modifier = Modifier.width(240.dp).clip(RoundedCornerShape(12.dp)).clickable { full = true })
+        if (full) FullScreen({ full = false }) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var scale by remember { mutableFloatStateOf(1f) }
+            var shift by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            shift = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else shift + pan
+                        }
+                    }
+                    .graphicsLayer(scaleX = scale, scaleY = scale, translationX = shift.x, translationY = shift.y))
+            Row(Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
+                TextButton(onClick = { saveMedia(context, url, "p2p.jpg", "image/jpeg", false) }) { Text("⬇ کیفیت اصلی", color = Color.White) }
+                TextButton(onClick = { saveMedia(context, url, "p2p-small.jpg", "image/jpeg", true) }) { Text("⬇ کم‌حجم", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreen(onClose: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            content()
+            TextButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) { Text("✕", color = Color.White, fontSize = 24.sp) }
+        }
+    }
+}
+
+/** Downloads the video into the cache first, then plays it inside the app. */
+@Composable
+private fun VideoButton(url: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("▶ پخش ویدئو", color = Color.White) }
+    if (open) FullScreen({ open = false }) {
+        var file by remember { mutableStateOf<java.io.File?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(url) {
+            file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = java.io.File(context.cacheDir, "video-" + url.hashCode() + ".mp4")
+                    if (!target.exists()) {
+                        val part = java.io.File(target.path + ".part")
+                        java.net.URL(url).openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+                        part.renameTo(target)
+                    }
+                    target
+                }.getOrNull()
+            }
+            failed = file == null
+        }
+        val ready = file
+        if (ready == null) Text(if (failed) "ویدئو دریافت نشد" else "در حال دریافت…", color = Color.White, modifier = Modifier.align(Alignment.Center))
+        else androidx.compose.ui.viewinterop.AndroidView(
+            factory = { c ->
+                android.widget.VideoView(c).apply {
+                    setMediaController(android.widget.MediaController(c).also { it.setAnchorView(this) })
+                    setVideoPath(ready.absolutePath)
+                    start()
+                }
+            },
+            modifier = Modifier.fillMaxWidth().align(Alignment.Center))
+        TextButton(onClick = { saveMedia(context, url, "p2p.mp4", "video/mp4", false) }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("⬇ ذخیره", color = Color.White) }
+    }
+}
+
+/** Saves to Downloads in the background; `small` shrinks a photo first. */
+private fun saveMedia(context: android.content.Context, url: String, name: String, mime: String, small: Boolean) {
+    kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+        val message = try {
+            withContext(Dispatchers.IO) {
+                if (!small) download(context, url, name, mime)
+                else {
+                    val bitmap = java.net.URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }!!
+                    val ratio = minOf(1f, 800f / maxOf(bitmap.width, bitmap.height))
+                    val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
+                    val temp = java.io.File(context.cacheDir, "small.jpg")
+                    temp.outputStream().use { scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, it) }
+                    download(context, temp.toURI().toString(), name, mime)
+                }
+            }
+            "در Downloads ذخیره شد"
+        } catch (e: Exception) { e.message ?: "دریافت ناموفق بود" }
+        android.widget.Toast.makeText(context.applicationContext, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Save choices inside a message's long-press menu. */
+@Composable
+private fun SaveItems(body: String, close: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val m = mediaPattern.find(body.replaceFirst(replyPattern, "")) ?: return
+    val (id, kind, name) = m.destructured
+    val url = "$SERVER_URL/media/$id"
+    val mime = when (kind) { "image" -> "image/jpeg"; "video" -> "video/mp4"; "audio" -> "audio/mp4"; else -> "application/octet-stream" }
+    DropdownMenuItem(text = { Text(if (kind == "image") "ذخیره (کیفیت اصلی)" else "ذخیره") }, onClick = { saveMedia(context, url, name, mime, false); close() })
+    if (kind == "image") DropdownMenuItem(text = { Text("ذخیره (کم‌حجم)") }, onClick = { saveMedia(context, url, "small-" + name, mime, true); close() })
+}
+
+/** Dragging a message from right to left answers it. */
+@Composable
+private fun SwipeToReply(onReply: () -> Unit, content: @Composable () -> Unit) {
+    var drag by remember { mutableFloatStateOf(0f) }
+    val latest by rememberUpdatedState(onReply)
+    Box(Modifier.fillMaxWidth().graphicsLayer(translationX = drag).pointerInput(Unit) {
+        detectHorizontalDragGestures(
+            onDragEnd = { if (drag < -60.dp.toPx()) latest(); drag = 0f },
+            onDragCancel = { drag = 0f },
+        ) { change, amount -> change.consume(); drag = (drag + amount).coerceIn(-100.dp.toPx(), 0f) }
+    }) { content() }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RoomMessages(
+    modifier: Modifier, kind: String, roomId: Int, token: String, myHandle: String, posts: List<JSONObject>,
+    canManage: Boolean, canReply: Boolean, onReply: (String) -> Unit, onRemoved: (Long) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    var menuFor by remember { mutableLongStateOf(0L) }
+    var forwarding by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(posts.lastOrNull()?.optLong("id")) { if (posts.isNotEmpty()) list.scrollToItem(posts.lastIndex) }
+    fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
+    fun delete(id: Long, both: Boolean) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { apiRequest("/api/rooms/$kind/$roomId/messages/$id/delete", "POST", token, JSONObject().put("both", both)) }
+                onRemoved(id)
+            } catch (e: Exception) { toast(e.message ?: "حذف نشد") }
+        }
+    }
+    LazyColumn(modifier.padding(horizontal = 10.dp), state = list, contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(posts, key = { it.optLong("id") }) { post ->
+            val id = post.optLong("id")
+            val body = post.optString("body")
+            val mine = cleanHandle(post.optString("handle")) == cleanHandle(myHandle)
+            val name = post.optString("display_name").ifBlank { post.optString("handle") }.ifBlank { "کاربر" }
+            val quote = previewText(body).take(60).replace("]", " ").replace("\n", " ")
+            SwipeToReply(onReply = { if (canReply) onReply(quote) }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.Bottom) {
+                    if (mine) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp); Spacer(Modifier.width(6.dp)) }
+                    Box {
+                        Column(Modifier.widthIn(max = 270.dp).clip(RoundedCornerShape(18.dp))
+                            .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
+                            .combinedClickable(onClick = {}, onLongClick = { menuFor = id }).padding(12.dp)) {
+                            Text(name, color = NeonBlue, fontSize = 12.sp)
+                            MessageBody(body)
+                            Text(clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
+                        }
+                        DropdownMenu(expanded = menuFor == id, onDismissRequest = { menuFor = 0L }) {
+                            if (canReply) DropdownMenuItem(text = { Text("پاسخ") }, onClick = { onReply(quote); menuFor = 0L })
+                            DropdownMenuItem(text = { Text("کپی") }, onClick = {
+                                clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(body)) body.substringAfter('\n', "") else body.replaceFirst(replyPattern, ""))); menuFor = 0L })
+                            DropdownMenuItem(text = { Text("فوروارد") }, onClick = { forwarding = body.replaceFirst(replyPattern, ""); menuFor = 0L })
+                            SaveItems(body) { menuFor = 0L }
+                            DropdownMenuItem(text = { Text("حذف برای من") }, onClick = { menuFor = 0L; delete(id, false) })
+                            if (mine || canManage) DropdownMenuItem(text = { Text("حذف برای همه") }, onClick = { menuFor = 0L; delete(id, true) })
+                        }
+                    }
+                    if (!mine) { Spacer(Modifier.width(6.dp)); RemoteAvatar(post.optString("avatar_url"), name, 34.dp) }
+                }
+            }
+        }
+        if (posts.isEmpty()) item { Text("هنوز پیامی منتشر نشده است.", color = GrayText) }
+    }
+    forwarding?.let { text ->
+        ForwardDialog(token, myHandle, onClose = { forwarding = null }) { to ->
+            forwarding = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { apiRequest("/api/messages", "POST", token, JSONObject().put("to", to).put("body", text)) }
+                    toast("فوروارد شد")
+                } catch (e: Exception) { toast(e.message ?: "خطا") }
+            }
+        }
+    }
 }
 
 /** Saves into the phone's Downloads folder and returns its address. */
@@ -1172,17 +1390,20 @@ private fun VoicePlayer(url: String) {
 }
 
 @Composable
-private fun MessageBody(body: String) {
+private fun MessageBody(raw: String) {
+    val quoted = replyPattern.find(raw)
+    if (quoted != null) Text("↩ " + quoted.groupValues[1], color = GrayText, fontSize = 12.sp, maxLines = 2)
+    val body = raw.replaceFirst(replyPattern, "")
     val m = mediaPattern.find(body)
     if (m == null) { Text(body, color = TextWhite, fontSize = 15.sp); return }
     val (id, kind, name) = m.destructured
     val url = "$SERVER_URL/media/$id"
     Column {
         when (kind) {
-            "image" -> { RemoteImage(url); SaveButton(url, name, "image/jpeg") }
-            "video" -> Row { OpenButton("▶ پخش ویدئو", url, "video/mp4"); SaveButton(url, name, "video/mp4") }
-            "audio" -> Row { VoicePlayer(url); SaveButton(url, name, "audio/mp4") }
-            else -> { Text("📎 " + name, color = TextWhite); SaveButton(url, name, "application/octet-stream") }
+            "image" -> RemoteImage(url)
+            "video" -> VideoButton(url)
+            "audio" -> VoicePlayer(url)
+            else -> Text("📎 " + name, color = TextWhite)
         }
         val caption = body.substring(m.range.last + 1).trim()
         if (caption.isNotBlank()) Text(caption, color = TextWhite, fontSize = 15.sp)
