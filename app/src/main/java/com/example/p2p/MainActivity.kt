@@ -440,7 +440,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
-                                Text((if (c.isMine) "شما: " else "") + c.lastMessage, color = GrayText, maxLines = 1, fontSize = 13.sp)
+                                Text((if (c.isMine) "شما: " else "") + previewText(c.lastMessage), color = GrayText, maxLines = 1, fontSize = 13.sp)
                             }
                             if (c.unread > 0) Box(Modifier.background(NeonBlue, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
                                 Text(c.unread.toString(), color = Color.White, fontSize = 12.sp)
@@ -506,7 +506,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     Card(colors = CardDefaults.cardColors(containerColor = CardBackground), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                RemoteAvatar(avatarUrl, profileName, 64.dp)
+                                Box {
+                                    RemoteAvatar(avatarUrl, profileName, 72.dp)
+                                    Box(Modifier.align(Alignment.BottomEnd)) { AvatarPicker(token) { avatarUrl = it } }
+                                }
                                 Spacer(Modifier.width(12.dp))
                                 Column {
                                     Text(profileName, color = TextWhite, fontSize = 18.sp)
@@ -517,8 +520,6 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             OutlinedTextField(profileName, { profileName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true)
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth(), label = { Text("درباره من") }, minLines = 3)
-                            Spacer(Modifier.height(8.dp))
-                            AvatarPicker(token) { avatarUrl = it }
                             Spacer(Modifier.height(12.dp))
                             Button(onClick = { saveProfile() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیره پروفایل") }
                         }
@@ -600,7 +601,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             Column(Modifier.weight(1f)) {
                                 Text(post.optString("display_name").ifBlank { post.optString("handle") }.ifBlank { "کاربر" },
                                     color = NeonBlue, fontSize = 12.sp)
-                                Text(post.optString("body"), color = TextWhite, fontSize = 15.sp)
+                                MessageBody(post.optString("body"))
                                 Text(post.optString("created_at"), color = GrayText, fontSize = 10.sp)
                             }
                         }
@@ -610,6 +611,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }
                 if (activeCanPost) {
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AttachButtons(token) { marker -> detailInput = marker; sendDetail() }
                         OutlinedTextField(detailInput, { detailInput = it }, modifier = Modifier.weight(1f),
                             placeholder = { Text(if (isGroup) "پیام گروه..." else "متن پست...") }, maxLines = 4)
                         Spacer(Modifier.width(8.dp))
@@ -627,7 +629,20 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         Column(Modifier.fillMaxSize().background(DarkBackground)) {
             Row(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { dialog = "" }) { Text("‹", color = NeonBlue, fontSize = 28.sp) }
-                Text("پست‌های @$activeTelegramName", color = TextWhite, fontSize = 18.sp)
+                Text("@$activeTelegramName", color = TextWhite, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                var every by remember { mutableIntStateOf(0) }
+                var timers by remember { mutableStateOf(false) }
+                val reload = { readTelegram(JSONObject().put("channel_username", activeTelegramName)) }
+                LaunchedEffect(every, activeTelegramName) { while (every > 0) { delay(every * 60_000L); reload() } }
+                TextButton(onClick = { reload() }) { Text("↻", color = NeonBlue, fontSize = 22.sp) }
+                Box {
+                    TextButton(onClick = { timers = true }) { Text("⚙", color = if (every > 0) Online else NeonBlue, fontSize = 20.sp) }
+                    DropdownMenu(expanded = timers, onDismissRequest = { timers = false }) {
+                        listOf("خاموش" to 0, "هر ۱۰ دقیقه" to 10, "هر یک ساعت" to 60, "هر روز" to 1440).forEach { (label, minutes) ->
+                            DropdownMenuItem(text = { Text((if (every == minutes) "✓ " else "") + label) }, onClick = { every = minutes; timers = false })
+                        }
+                    }
+                }
             }
             LazyColumn(Modifier.fillMaxSize().padding(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
                 items(activeTelegramPosts) { post ->
@@ -635,6 +650,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         Column(Modifier.padding(14.dp)) {
                             Text(post.optString("date"), color = GrayText, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
+                            val photo = post.optString("photo")
+                            val video = post.optString("video")
+                            if (photo.isNotBlank()) { RemoteImage(photo); SaveButton(photo, "telegram.jpg", "image/jpeg") }
+                            if (video.isNotBlank()) { OpenButton("▶ پخش ویدئو", video, "video/mp4"); SaveButton(video, "telegram.mp4", "video/mp4") }
                             Text(post.optString("text").ifBlank { post.optString("url") }, color = TextWhite, fontSize = 15.sp)
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = NeonBlue, fontSize = 12.sp)
                         }
@@ -802,6 +821,7 @@ private fun AvatarPicker(token: String, onDone: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
+    LaunchedEffect(note) { if (note.isNotBlank()) android.widget.Toast.makeText(context, note, android.widget.Toast.LENGTH_SHORT).show() }
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent(),
     ) { uri ->
@@ -827,8 +847,9 @@ private fun AvatarPicker(token: String, onDone: (String) -> Unit) {
             } catch (e: Exception) { note = e.message ?: "ارسال عکس ناموفق بود" }
         }
     }
-    Button(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("انتخاب عکس از گالری") }
-    if (note.isNotBlank()) Text(note, color = GrayText, fontSize = 12.sp)
+    Box(Modifier.size(28.dp).background(NeonBlue, CircleShape).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.Edit, "تغییر عکس", tint = Color.White, modifier = Modifier.size(16.dp))
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -924,8 +945,8 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             .combinedClickable(onClick = {}, onLongClick = { menuFor = msg.id })
                             .padding(12.dp)) {
                             if (msg.forwardedFrom.isNotBlank()) Text("↪ فوروارد از " + msg.forwardedFrom, color = NeonBlue, fontSize = 12.sp)
-                            if (msg.replyBody.isNotBlank()) Text("↩ " + msg.replyBody, color = GrayText, fontSize = 12.sp, maxLines = 2)
-                            Text(if (msg.deleted) "پیام حذف شد" else msg.body, color = if (msg.deleted) GrayText else TextWhite, fontSize = 15.sp)
+                            if (msg.replyBody.isNotBlank()) Text("↩ " + previewText(msg.replyBody), color = GrayText, fontSize = 12.sp, maxLines = 2)
+                            if (msg.deleted) Text("پیام حذف شد", color = GrayText, fontSize = 15.sp) else MessageBody(msg.body)
                             val ticks = if (!mine) "" else if (msg.id <= readId) "  ✓✓" else "  ✓"
                             Text((if (msg.edited && !msg.deleted) "ویرایش شده • " else "") + clockText(msg.createdAt) + ticks,
                                 color = GrayText, fontSize = 10.sp)
@@ -934,9 +955,9 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             if (!msg.deleted) {
                                 DropdownMenuItem(text = { Text("پاسخ") }, onClick = { replyTo = msg; editing = null; menuFor = 0L })
                                 DropdownMenuItem(text = { Text("فوروارد") }, onClick = { forwarding = msg; menuFor = 0L })
-                                DropdownMenuItem(text = { Text("کپی") }, onClick = { clipboard.setText(AnnotatedString(msg.body)); menuFor = 0L })
+                                DropdownMenuItem(text = { Text("کپی") }, onClick = { clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(msg.body)) msg.body.substringAfter('\n', "") else msg.body)); menuFor = 0L })
                                 if (mine) {
-                                    DropdownMenuItem(text = { Text("ویرایش") }, onClick = { editing = msg; replyTo = null; input = msg.body; menuFor = 0L })
+                                    if (!mediaPattern.containsMatchIn(msg.body)) DropdownMenuItem(text = { Text("ویرایش") }, onClick = { editing = msg; replyTo = null; input = msg.body; menuFor = 0L })
                                     DropdownMenuItem(text = { Text("حذف برای همه") }, onClick = { menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) })
                                 }
                             }
@@ -964,10 +985,11 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         }
         val context = editing ?: replyTo
         if (context != null) Row(Modifier.fillMaxWidth().background(CardBackground).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text((if (editing != null) "ویرایش: " else "پاسخ به: ") + context.body, color = NeonBlue, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            Text((if (editing != null) "ویرایش: " else "پاسخ به: ") + previewText(context.body), color = NeonBlue, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             TextButton(onClick = { if (editing != null) input = ""; editing = null; replyTo = null }) { Text("✕", color = GrayText) }
         }
         Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AttachButtons(token) { marker -> call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", marker).put("reply_to", replyTo?.id ?: 0)) { replyTo = null } }
             OutlinedTextField(input, { input = it }, placeholder = { Text("پیام…") }, shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.weight(1f), maxLines = 4)
             Spacer(Modifier.width(8.dp))
@@ -980,5 +1002,189 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 }
             }) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
         }
+    }
+}
+
+// ---------- Attachments: a message body may start with [[media:id|kind|name]] ----------
+
+private val mediaPattern = Regex("""^\[\[media:([a-f0-9-]{36})\|(image|video|audio|file)\|([^\]|]*)\]\]""")
+
+private fun previewText(body: String): String {
+    val m = mediaPattern.find(body) ?: return body
+    return when (m.groupValues[2]) { "image" -> "🖼 عکس"; "video" -> "🎬 ویدئو"; "audio" -> "🎤 صوت"; else -> "📎 " + m.groupValues[3] }
+}
+
+private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
+    if (bytes.size > 4_000_000) error("حجم فایل باید کمتر از ۴ مگابایت باشد")
+    val id = withContext(Dispatchers.IO) {
+        apiRequest("/api/media", "POST", token, JSONObject().put("name", name).put("mime", mime)
+            .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))).getString("id")
+    }
+    val kind = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "video"; mime.startsWith("audio/") -> "audio"; else -> "file" }
+    return "[[media:" + id + "|" + kind + "|" + name.replace("|", " ").replace("]", " ") + "]]"
+}
+
+/** Large photos are shrunk so that they upload quickly and fit the limit. */
+private fun shrink(bytes: ByteArray): ByteArray {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val options = android.graphics.BitmapFactory.Options()
+    options.inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 1600)
+    val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return bytes
+    val out = java.io.ByteArrayOutputStream()
+    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+    return out.toByteArray()
+}
+
+@Composable
+private fun AttachButtons(token: String, onSend: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    val voice = remember { java.io.File(context.cacheDir, "voice.m4a") }
+    fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
+    fun send(load: suspend () -> Triple<ByteArray, String, String>) {
+        busy = true
+        scope.launch {
+            try { val (bytes, name, mime) = load(); onSend(upload(token, bytes, name, mime)) }
+            catch (e: Exception) { toast(e.message ?: "ارسال ناموفق بود") }
+            busy = false
+        }
+    }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) send {
+            withContext(Dispatchers.IO) {
+                val resolver = context.contentResolver
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                var name = "file"
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) }
+                var bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
+                if (mime.startsWith("image/") && mime != "image/gif") Triple(shrink(bytes), name, "image/jpeg") else Triple(bytes, name, mime)
+            }
+        }
+    }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { if (it) toast("حالا دوباره روی میکروفون بزنید") }
+
+    fun toggleRecording() {
+        val running = recorder
+        if (running != null) {
+            recorder = null
+            val ok = runCatching { running.stop() }.isSuccess
+            running.release()
+            if (ok) send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") }
+            return
+        }
+        if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            val r = android.media.MediaRecorder()
+            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(64000)
+            r.setOutputFile(voice.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+        }.onFailure { toast("ضبط صدا شروع نشد") }
+    }
+    DisposableEffect(Unit) { onDispose { recorder?.release() } }
+
+    if (busy) CircularProgressIndicator(Modifier.size(28.dp), color = NeonBlue)
+    else {
+        Text("📎", fontSize = 24.sp, modifier = Modifier.clickable { picker.launch("*/*") }.padding(6.dp))
+        Text(if (recorder != null) "⏹" else "🎤", fontSize = 24.sp, modifier = Modifier.clickable { toggleRecording() }.padding(6.dp))
+    }
+}
+
+@Composable
+private fun RemoteImage(url: String) {
+    var image by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(url) {
+        image = withContext(Dispatchers.IO) {
+            runCatching { java.net.URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+    }
+    val bitmap = image
+    if (bitmap == null) Text("در حال دریافت عکس…", color = GrayText, fontSize = 12.sp)
+    else androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.FillWidth,
+        modifier = Modifier.width(260.dp).clip(RoundedCornerShape(12.dp)))
+}
+
+/** Saves into the phone's Downloads folder and returns its address. */
+private fun download(context: android.content.Context, url: String, name: String, mime: String): android.net.Uri {
+    check(android.os.Build.VERSION.SDK_INT >= 29) { "ذخیره به اندروید ۱۰ یا بالاتر نیاز دارد" }
+    val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+        put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+    }
+    val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+    java.net.URL(url).openStream().use { input -> context.contentResolver.openOutputStream(uri)!!.use { input.copyTo(it) } }
+    return uri
+}
+
+@Composable
+private fun FileAction(label: String, url: String, name: String, mime: String, open: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    TextButton(enabled = !busy, onClick = {
+        busy = true
+        scope.launch {
+            val message = try {
+                val uri = withContext(Dispatchers.IO) { download(context, url, name, mime) }
+                if (open) context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mime).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                "در Downloads ذخیره شد"
+            } catch (e: Exception) { e.message ?: "دریافت ناموفق بود" }
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            busy = false
+        }
+    }) { Text(if (busy) "…" else label, color = NeonBlue, fontSize = 13.sp) }
+}
+
+@Composable private fun SaveButton(url: String, name: String, mime: String) = FileAction("⬇ ذخیره", url, name, mime, false)
+@Composable private fun OpenButton(label: String, url: String, mime: String) = FileAction(label, url, "p2p-" + System.currentTimeMillis(), mime, true)
+
+@Composable
+private fun VoicePlayer(url: String) {
+    var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    DisposableEffect(url) { onDispose { player?.release(); player = null } }
+    TextButton(onClick = {
+        if (player != null) { player?.release(); player = null }
+        else runCatching {
+            val p = android.media.MediaPlayer()
+            p.setDataSource(url)
+            p.setOnPreparedListener { it.start() }
+            p.setOnCompletionListener { it.release(); player = null }
+            p.prepareAsync()
+            player = p
+        }
+    }) { Text(if (player != null) "⏹ توقف" else "▶ پخش صوت", color = Color.White) }
+}
+
+@Composable
+private fun MessageBody(body: String) {
+    val m = mediaPattern.find(body)
+    if (m == null) { Text(body, color = TextWhite, fontSize = 15.sp); return }
+    val (id, kind, name) = m.destructured
+    val url = "$SERVER_URL/media/$id"
+    Column {
+        when (kind) {
+            "image" -> { RemoteImage(url); SaveButton(url, name, "image/jpeg") }
+            "video" -> Row { OpenButton("▶ پخش ویدئو", url, "video/mp4"); SaveButton(url, name, "video/mp4") }
+            "audio" -> Row { VoicePlayer(url); SaveButton(url, name, "audio/mp4") }
+            else -> { Text("📎 " + name, color = TextWhite); SaveButton(url, name, "application/octet-stream") }
+        }
+        val caption = body.substring(m.range.last + 1).trim()
+        if (caption.isNotBlank()) Text(caption, color = TextWhite, fontSize = 15.sp)
     }
 }
