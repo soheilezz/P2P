@@ -588,9 +588,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it })
                     LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
                         var remove by remember { mutableStateOf(false) }
+                        var menu by remember { mutableStateOf(false) }
                         RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { menu = true }) { openDetail("group", g) }
                         val owner = g.optString("role") == "owner"
-                        var menu by remember { mutableStateOf(false) }
                         if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, g.optString("title"), listOf((if (owner) "حذف گروه" else "ترک گروه") to "/api/groups/${g.optInt("id")}/${if (owner) "delete" else "leave"}"),
                             { remove = false }) { groups = groups.filter { it.optInt("id") != g.optInt("id") } }
@@ -605,8 +605,8 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it }, listOf("همه", "عمومی", "خصوصی"), filter) { filter = it }
                     LazyColumn { items(channels.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) && (filter == "همه" || (it.optString("visibility") == "private") == (filter == "خصوصی")) }, key = { it.optInt("id") }) { c ->
                         var remove by remember { mutableStateOf(false) }
-                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { menu = true }) { openDetail("channel", c) }
                         var menu by remember { mutableStateOf(false) }
+                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { menu = true }) { openDetail("channel", c) }
                         if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, c.optString("title"), listOf("ترک کانال" to "/api/channels/${c.optInt("id")}/leave", "حذف کانال (مالک)" to "/api/channels/${c.optInt("id")}/delete"),
                             { remove = false }) { channels = channels.filter { it.optInt("id") != c.optInt("id") } }
@@ -620,8 +620,8 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it })
                     LazyColumn { items(telegrams.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { t ->
                         var remove by remember { mutableStateOf(false) }
-                        ListRow(t.optString("title").ifBlank { shownHandle(t.optString("channel_username")) }, shownHandle(t.optString("channel_username")), t.optString("avatar_url"), { menu = true }) { readTelegram(t) }
                         var menu by remember { mutableStateOf(false) }
+                        ListRow(t.optString("title").ifBlank { shownHandle(t.optString("channel_username")) }, shownHandle(t.optString("channel_username")), t.optString("avatar_url"), { menu = true }) { readTelegram(t) }
                         if (menu) RowMenu("tg:${t.optString("channel_username")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, shownHandle(t.optString("channel_username")), listOf("حذف از فهرست" to "/api/telegram/channels/${t.optInt("id")}/delete"),
                             { remove = false }) { telegrams = telegrams.filter { it.optInt("id") != t.optInt("id") } }
