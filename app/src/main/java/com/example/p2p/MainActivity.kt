@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.p2p
 
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Edit
@@ -76,7 +77,25 @@ private val TextWhite = Color(0xFFF1EEFF)
 private val GrayText = Color(0xFF9D97C4)
 
 private fun cleanHandle(value: String) = value.trim().lowercase().removePrefix("@").trim()
-private fun shownHandle(value: String) = "@" + cleanHandle(value)
+private fun shownHandle(value: String) = "\u2066@" + cleanHandle(value) + "\u2069"
+
+@Composable
+private fun RemoveDialog(token: String, title: String, actions: List<Pair<String, String>>, close: () -> Unit, done: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(onDismissRequest = close, title = { Text(title) }, text = { Text("این کار برگشت‌پذیر نیست.") },
+        confirmButton = { Column { actions.forEach { (label, path) -> Button(onClick = {
+            scope.launch {
+                try {
+                    val reply = withContext(Dispatchers.IO) { apiRequest(path, "POST", token, JSONObject()) }
+                    if (!reply.optBoolean("ok", true)) error(reply.optString("error"))
+                    done()
+                } catch (e: Exception) { android.widget.Toast.makeText(context, e.message ?: "انجام نشد", android.widget.Toast.LENGTH_LONG).show() }
+                close()
+            }
+        }) { Text(label) } } } },
+        dismissButton = { TextButton(onClick = close) { Text("انصراف") } })
+}
 
 private fun apiRequest(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject {
     val c = URL("$SERVER_URL$path").openConnection() as HttpURLConnection
@@ -445,8 +464,14 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 Logo()
                 Text("پیام‌رسان شما", color = GrayText, fontSize = 11.sp)
             }
-            Text(shownHandle(handle), color = TextWhite)
-            TextButton(onClick = onLogout) { Text("خروج", color = GrayText) }
+            var leaving by remember { mutableStateOf(false) }
+            Text(shownHandle(handle), color = Accent, fontSize = 13.sp, maxLines = 1,
+                modifier = Modifier.background(CardBackground, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2A1022)).clickable { leaving = true }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.ExitToApp, "خروج", tint = Color(0xFFFF7B93))
+            }
+            if (leaving) LogoutDialog({ leaving = false }, onLogout)
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("ذخیره") || error.contains("موفق")) Accent else Color(0xFFFF7777),
             modifier = Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
@@ -472,7 +497,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         Column(Modifier.weight(1f)) {
                             Text(profileName, color = TextWhite, fontSize = 19.sp)
                             Text(shownHandle(handle) + "  ⧉", color = GrayText, fontSize = 13.sp,
-                                modifier = Modifier.clickable { clipboard.setText(AnnotatedString(shownHandle(handle))) })
+                                modifier = Modifier.clickable { clipboard.setText(AnnotatedString("@" + cleanHandle(handle))) })
                         }
                         TextButton(onClick = { tab = "پروفایل" }) { Text("پروفایل", color = Accent) }
                     }
@@ -550,7 +575,11 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     var q by remember { mutableStateOf("") }
                     SearchFilter(q, { q = it })
                     LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
-                        RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id"))) { openDetail("group", g) }
+                        var remove by remember { mutableStateOf(false) }
+                        RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { remove = true }) { openDetail("group", g) }
+                        val owner = g.optString("role") == "owner"
+                        if (remove) RemoveDialog(token, g.optString("title"), listOf((if (owner) "حذف گروه" else "ترک گروه") to "/api/groups/${g.optInt("id")}/${if (owner) "delete" else "leave"}"),
+                            { remove = false }) { groups = groups.filter { it.optInt("id") != g.optInt("id") } }
                     } }
                     if (groups.isEmpty()) Text("هنوز گروهی نساخته‌اید.", color = GrayText)
                 }
@@ -561,7 +590,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     var filter by remember { mutableStateOf("همه") }
                     SearchFilter(q, { q = it }, listOf("همه", "عمومی", "خصوصی"), filter) { filter = it }
                     LazyColumn { items(channels.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) && (filter == "همه" || (it.optString("visibility") == "private") == (filter == "خصوصی")) }, key = { it.optInt("id") }) { c ->
-                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id"))) { openDetail("channel", c) }
+                        var remove by remember { mutableStateOf(false) }
+                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { remove = true }) { openDetail("channel", c) }
+                        if (remove) RemoveDialog(token, c.optString("title"), listOf("ترک کانال" to "/api/channels/${c.optInt("id")}/leave", "حذف کانال (مالک)" to "/api/channels/${c.optInt("id")}/delete"),
+                            { remove = false }) { channels = channels.filter { it.optInt("id") != c.optInt("id") } }
                     } }
                     if (channels.isEmpty()) Text("هنوز کانالی ندارید.", color = GrayText)
                 }
@@ -571,19 +603,24 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     var q by remember { mutableStateOf("") }
                     SearchFilter(q, { q = it })
                     LazyColumn { items(telegrams.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { t ->
-                        ListRow(t.optString("title").ifBlank { "@" + t.optString("channel_username") }, "@" + t.optString("channel_username"), t.optString("avatar_url")) { readTelegram(t) }
+                        var remove by remember { mutableStateOf(false) }
+                        ListRow(t.optString("title").ifBlank { shownHandle(t.optString("channel_username")) }, shownHandle(t.optString("channel_username")), t.optString("avatar_url"), { remove = true }) { readTelegram(t) }
+                        if (remove) RemoveDialog(token, shownHandle(t.optString("channel_username")), listOf("حذف از فهرست" to "/api/telegram/channels/${t.optInt("id")}/delete"),
+                            { remove = false }) { telegrams = telegrams.filter { it.optInt("id") != t.optInt("id") } }
                     } }
                     if (telegrams.isEmpty()) Text("هنوز کانال تلگرامی اضافه نکرده‌اید.", color = GrayText)
                 }
                 "پروفایل" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
                     var editing by remember { mutableStateOf(false) }
+                    var settings by remember { mutableStateOf(false) }
+                    if (settings) SettingsSheet({ settings = false }, onLogout)
                     val clipboard = LocalClipboardManager.current
                     ProfileHeader(avatarUrl, profileName, shownHandle(handle)) { AvatarPicker(token) { avatarUrl = it } }
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         QuickAction(Icons.Default.Edit, "ویرایش") { editing = !editing }
                         QuickAction(Icons.Default.Bookmark, "ذخیره‌ها") { onOpenChat(handle) }
-                        QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString(shownHandle(handle))) }
-                        QuickAction(Icons.Default.ExitToApp, "خروج", onLogout)
+                        QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString("@" + cleanHandle(handle))) }
+                        QuickAction(Icons.Default.Settings, "تنظیمات") { settings = true }
                     }
                     if (editing) {
                         OutlinedTextField(profileName, { profileName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true)
@@ -593,7 +630,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }
             }
         }
-        NotchBar(tab) { tab = it; error = "" }
+        NotchBar(tab, onLogout) { tab = it; error = "" }
     }
 
     if (dialog == "create_group" || dialog == "create_channel") {
@@ -721,8 +758,17 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             val photo = post.optString("photo")
                             val video = post.optString("video")
                             val audio = post.optString("audio")
-                            if (photo.isNotBlank()) RemoteImage(photo)
-                            if (video.isNotBlank()) VideoButton(video)
+                            if (video.isNotBlank()) VideoButton(video, photo) else if (photo.isNotBlank()) RemoteImage(photo)
+                            val document = post.optString("document")
+                            if (document.isNotBlank()) {
+                                val links = androidx.compose.ui.platform.LocalUriHandler.current
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A1638))
+                                    .clickable { runCatching { links.openUri(post.optString("url")) } }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(44.dp).background(Accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Text("⬇", color = Color.White) }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column { Text(document, color = TextWhite, fontSize = 14.sp); Text(post.optString("document_size") + " • باز کردن در تلگرام", color = GrayText, fontSize = 11.sp) }
+                                }
+                            }
                             if (audio.isNotBlank()) VoicePlayer(audio)
                             Text(post.optString("text").ifBlank { post.optString("url") }, color = TextWhite, fontSize = 15.sp)
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = Accent, fontSize = 12.sp)
@@ -1242,6 +1288,14 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
 }
 
 @Composable
+private fun Poster(url: String) {
+    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, url) {
+        value = withContext(Dispatchers.IO) { runCatching { URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull() }
+    }
+    image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+}
+
+@Composable
 private fun RemoteImage(url: String) {
     var image by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var full by remember { mutableStateOf(false) }
@@ -1288,10 +1342,11 @@ private fun FullScreen(onClose: () -> Unit, content: @Composable BoxScope.() -> 
 
 /** Downloads the video into the cache first, then plays it inside the app. */
 @Composable
-private fun VideoButton(url: String) {
+private fun VideoButton(url: String, poster: String = "") {
     val context = androidx.compose.ui.platform.LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box(Modifier.size(240.dp, 140.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).clickable { open = true }, contentAlignment = Alignment.Center) {
+        if (poster.isNotBlank()) Poster(poster)
         Box(Modifier.size(56.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) { Text("▶", color = Color.White, fontSize = 22.sp) }
     }
     if (open) FullScreen({ open = false }) {
@@ -1616,7 +1671,7 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                         Text(info.optString("title"), color = TextWhite, fontSize = 22.sp)
                         Text(info.optInt("members").toString() + " عضو", color = GrayText)
                         val link = info.optString("link")
-                        if (link.isNotBlank()) TextButton(onClick = { clipboard.setText(AnnotatedString(link)); toast("لینک کپی شد") }) { Text(link + "  ⧉", color = Accent) }
+                        if (link.isNotBlank()) TextButton(onClick = { clipboard.setText(AnnotatedString(link)); toast("لینک کپی شد") }) { Text("\u2066" + link + "\u2069" + "  ⧉", color = Accent) }
                     }
                 }
                 item {
@@ -1656,7 +1711,7 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                             Box(Modifier.clickable { profileOf = m.optString("handle") }) { RemoteAvatar(m.optString("avatar_url"), m.optString("display_name"), 40.dp) }
                             Column(Modifier.weight(1f).clickable { profileOf = m.optString("handle") }.padding(horizontal = 8.dp)) {
                                 Text(m.optString("display_name"), color = TextWhite)
-                                Text("@" + m.optString("handle") + if (role == "owner") " • مالک" else if (role == "admin") " • مدیر" else "", color = GrayText, fontSize = 12.sp)
+                                Text(shownHandle(m.optString("handle")) + if (role == "owner") " • مالک" else if (role == "admin") " • مدیر" else "", color = GrayText, fontSize = 12.sp)
                             }
                             if (role != "owner" && "admins" in perms) TextButton(onClick = { editing = m }) { Text(if (role == "admin") "اختیارات" else "ارتقا", color = Accent) }
                             if (role != "owner" && "add" in perms) TextButton(onClick = { post("members", JSONObject().put("action", "remove").put("handle", m.optString("handle"))) }) { Text("حذف", color = Color(0xFFFF7777)) }
@@ -1694,12 +1749,12 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
 
 /** A group or channel in a list: its newest message and how many are unread. */
 @Composable
-private fun RoomRow(room: JSONObject, fallback: String, stat: JSONObject?, open: () -> Unit) {
+private fun RoomRow(room: JSONObject, fallback: String, stat: JSONObject?, menu: () -> Unit, open: () -> Unit) {
     val last = stat?.optString("last").orEmpty()
     val unread = stat?.optInt("unread") ?: 0
     Box {
-        ListRow(room.optString("title"), if (last.isBlank()) fallback else previewText(last).replace("\n", " "), room.optString("avatar_url"), open)
-        if (unread > 0) Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
+        ListRow(room.optString("title"), if (last.isBlank()) fallback else previewText(last).replace("\n", " "), room.optString("avatar_url"), menu, open)
+        if (unread > 0) Box(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp).background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
             Text(unread.toString(), color = Color.White, fontSize = 12.sp)
         }
     }
@@ -1723,7 +1778,7 @@ private fun PersonSheet(token: String, handle: String, onClose: () -> Unit, onMe
             ProfileHeader(user.optString("avatar_url"), user.optString("name"), shownHandle(handle))
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Icons.Default.Send, "پیام دادن", onMessage)
-                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString(shownHandle(handle))) }
+                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString("@" + cleanHandle(handle))) }
             }
             AboutCard(user.optString("bio"))
         }

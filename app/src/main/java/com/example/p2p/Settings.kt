@@ -1,0 +1,49 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.example.p2p
+
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.*
+
+fun pref(context: Context, key: String) = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean(key, true)
+
+@Composable
+private fun Toggle(key: String, label: String) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(pref(context, key)) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(on, { on = it; context.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putBoolean(key, it).apply() })
+    }
+}
+
+@Composable
+fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(close, containerColor = Color(0xFF12102B)) {
+    val context = LocalContext.current
+    fun size() = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1024
+    var cache by remember { mutableLongStateOf(size()) }
+    var confirm by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+        Text("تنظیمات", fontSize = 22.sp, color = Color.White)
+        Toggle("drop", "انیمیشن قطره‌ای نوار پایین")
+        Toggle("haptic", "لرزش هنگام نگه داشتن")
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
+            Text("پاک کردن حافظه موقت ($cache KB)")
+        }
+        TextButton(onClick = { confirm = true }) { Text("خروج از حساب", color = Color(0xFFFF7B93)) }
+        Text("P2P نسخه " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = Color(0xFF9D97C4), fontSize = 12.sp)
+    }
+    if (confirm) LogoutDialog({ confirm = false }, logout)
+}
+
+@Composable
+fun LogoutDialog(close: () -> Unit, logout: () -> Unit) = AlertDialog(onDismissRequest = close,
+    title = { Text("خروج از حساب؟") },
+    confirmButton = { Button(onClick = { close(); logout() }) { Text("خروج") } },
+    dismissButton = { TextButton(onClick = close) { Text("انصراف") } })

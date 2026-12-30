@@ -35,10 +35,17 @@ private val tabs = listOf("چت‌ها" to Icons.Default.Forum, "گروه‌ها
 fun Logo(width: Dp = 120.dp) = Image(androidx.compose.ui.res.painterResource(R.drawable.p2p_logo), "P2P", Modifier.width(width), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
 
 @Composable
-fun NotchBar(tab: String, onTab: (String) -> Unit) {
+fun NotchBar(tab: String, onLogout: () -> Unit, onTab: (String) -> Unit) {
+    var settings by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    fun hold(index: Int): Int { if (pref(context, "haptic")) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); return index }
     var wheel by remember { mutableStateOf<Int?>(null) }
     val selected = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0)
-    val position by animateFloatAsState((tabs.lastIndex - selected).toFloat(), tween(350), label = "notch")
+    val goal = (tabs.lastIndex - selected).toFloat()
+    val drop = pref(context, "drop")
+    val position by animateFloatAsState(goal, spring(0.65f, if (drop) 320f else 900f), label = "head")
+    val tail by animateFloatAsState(goal, spring(0.9f, if (drop) 90f else 900f), label = "tail")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(92.dp)) {
             val cell = maxWidth / tabs.size
@@ -50,32 +57,45 @@ fun NotchBar(tab: String, onTab: (String) -> Unit) {
                     cubicTo(x + 34 * d, top + 38 * d, x + 26 * d, top, x + 48 * d, top)
                     lineTo(size.width, top); lineTo(size.width, size.height); lineTo(0f, size.height); close()
                 }, Chip)
+                // water drop: a slower tail joined to the head by a thinning neck
+                val cy = 26.dp.toPx(); val tx = cell.toPx() * (tail + .5f); val gap = abs(x - tx)
+                if (gap > d) {
+                    val r = 24 * d; val small = (r - gap / 12).coerceAtLeast(7 * d); val mid = (x + tx) / 2
+                    val waist = (small - gap / 14).coerceAtLeast(3 * d)
+                    drawCircle(Purple, small, Offset(tx, cy))
+                    drawPath(Path().apply {
+                        moveTo(tx, cy - small); quadraticBezierTo(mid, cy - waist, x, cy - r)
+                        lineTo(x, cy + r); quadraticBezierTo(mid, cy + waist, tx, cy + small); close()
+                    }, Purple)
+                }
             }
             tabs.asReversed().forEachIndexed { i, (label, icon) ->
-                Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).combinedClickable(onClick = { onTab(label) }, onLongClick = { wheel = tabs.lastIndex - i }),
+                Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).combinedClickable(onClick = { onTab(label) }, onLongClick = { wheel = hold(tabs.lastIndex - i) }),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     if (label == tab) Text(label, color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 22.dp))
                     else Icon(icon, label, tint = Color(0xFF9D97C4))
                 }
             }
             Box(Modifier.offset(x = cell * (position + .5f) - 26.dp).size(52.dp).clip(CircleShape).background(Purple)
-                .combinedClickable(onClick = {}, onLongClick = { wheel = selected }), contentAlignment = Alignment.Center) {
+                .combinedClickable(onClick = {}, onLongClick = { wheel = hold(selected) }), contentAlignment = Alignment.Center) {
                 Icon(tabs[selected].second, tab, tint = Color.White)
             }
         }
     }
-    wheel?.let { held -> Wheel(held, { wheel = null }) { onTab(it); wheel = null } }
+    wheel?.let { held -> Wheel(held, { wheel = null }) { if (it == "تنظیمات") settings = true else onTab(it); wheel = null } }
+    if (settings) SettingsSheet({ settings = false }, onLogout)
 }
 
 @Composable
 private fun Wheel(start: Int, close: () -> Unit, pick: (String) -> Unit) {
     var at by remember { mutableFloatStateOf(start.toFloat()) }
+    val entries = tabs + ("تنظیمات" to Icons.Default.Settings)
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Night).clickable { close() }
-                .draggable(rememberDraggableState { at = (at - it / 220f).coerceIn(0f, tabs.lastIndex.toFloat()) },
+                .draggable(rememberDraggableState { at = (at - it / 220f).coerceIn(0f, entries.lastIndex.toFloat()) },
                     Orientation.Vertical, onDragStopped = { at = at.roundToInt().toFloat() })) {
-                tabs.forEachIndexed { i, (label, icon) ->
+                entries.forEachIndexed { i, (label, icon) ->
                     val d = i - at; val on = abs(d) < .5f
                     Row(Modifier.offset(x = maxWidth - 280.dp + (7 * d * d).dp, y = maxHeight / 2 + (84 * d).dp - 26.dp)
                         .width(220.dp).graphicsLayerCompat(-d * 5, 1f - min(abs(d) * .2f, .7f)).clickable { pick(label) },
@@ -151,15 +171,16 @@ fun SectionHeader(title: String, add: () -> Unit) = Row(Modifier.fillMaxWidth().
 }
 
 @Composable
-fun ListRow(title: String, sub: String, avatar: String, click: () -> Unit) =
+fun ListRow(title: String, sub: String, avatar: String, menu: () -> Unit, click: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(22.dp)).background(Panel)
-        .clickable(onClick = click).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        .combinedClickable(onClick = click, onLongClick = menu).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(48.dp).clip(CircleShape)) { RemoteAvatar(avatar, title, 48.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1)
             if (sub.isNotBlank()) Text(sub, color = Color(0xFF9D97C4), fontSize = 12.sp, maxLines = 1)
         }
+        IconButton(onClick = menu) { Icon(Icons.Default.MoreVert, "گزینه‌ها", tint = Soft) }
     }
 
 @Composable
@@ -193,7 +214,7 @@ fun ContactSheet(avatar: String, name: String, handle: String, bio: String, clos
             ProfileHeader(avatar, name, handle)
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Icons.Default.Chat, "پیام", close)
-                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(handle)) }
+                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(handle.filter { it != '\u2066' && it != '\u2069' })) }
             }
             AboutCard(bio)
         }
