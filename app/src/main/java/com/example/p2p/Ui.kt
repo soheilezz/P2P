@@ -32,20 +32,11 @@ private val tabs = listOf("چت‌ها" to Icons.Default.Forum, "گروه‌ها
     "کانال‌ها" to Icons.Default.Campaign, "تلگرام" to Icons.Default.Send, "پروفایل" to Icons.Default.Person)
 
 @Composable
-fun Logo() = Row(verticalAlignment = Alignment.CenterVertically) {
-    Canvas(Modifier.size(52.dp, 36.dp)) {
-        val u = size.width / 54
-        for ((x, y) in listOf(2f to 4f, 37f to 8f)) drawRoundRect(Purple, Offset(x * u, y * u),
-            androidx.compose.ui.geometry.Size(15 * u, 28 * u), androidx.compose.ui.geometry.CornerRadius(4 * u), style = Stroke(2.5f * u))
-        drawPath(Path().apply { moveTo(17 * u, 18 * u); cubicTo(26 * u, 6 * u, 28 * u, 34 * u, 37 * u, 22 * u) }, Soft, style = Stroke(2.5f * u))
-    }
-    Spacer(Modifier.width(10.dp))
-    Column { Text("P2P", color = Color.White, fontSize = 26.sp); Text("phone to phone", color = Soft, fontSize = 11.sp) }
-}
+fun Logo(width: Dp = 120.dp) = Image(androidx.compose.ui.res.painterResource(R.drawable.p2p_logo), "P2P", Modifier.width(width), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
 
 @Composable
 fun NotchBar(tab: String, onTab: (String) -> Unit) {
-    var wheel by remember { mutableStateOf(false) }
+    var wheel by remember { mutableStateOf<Int?>(null) }
     val selected = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0)
     val position by animateFloatAsState((tabs.lastIndex - selected).toFloat(), tween(350), label = "notch")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -61,19 +52,19 @@ fun NotchBar(tab: String, onTab: (String) -> Unit) {
                 }, Chip)
             }
             tabs.asReversed().forEachIndexed { i, (label, icon) ->
-                Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).clickable { onTab(label) },
+                Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).combinedClickable(onClick = { onTab(label) }, onLongClick = { wheel = tabs.lastIndex - i }),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     if (label == tab) Text(label, color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 22.dp))
                     else Icon(icon, label, tint = Color(0xFF9D97C4))
                 }
             }
             Box(Modifier.offset(x = cell * (position + .5f) - 26.dp).size(52.dp).clip(CircleShape).background(Purple)
-                .combinedClickable(onClick = {}, onLongClick = { wheel = true }), contentAlignment = Alignment.Center) {
+                .combinedClickable(onClick = {}, onLongClick = { wheel = selected }), contentAlignment = Alignment.Center) {
                 Icon(tabs[selected].second, tab, tint = Color.White)
             }
         }
     }
-    if (wheel) Wheel(selected, { wheel = false }) { onTab(it); wheel = false }
+    wheel?.let { held -> Wheel(held, { wheel = null }) { onTab(it); wheel = null } }
 }
 
 @Composable
@@ -207,3 +198,12 @@ fun ContactSheet(avatar: String, name: String, handle: String, bio: String, clos
             AboutCard(bio)
         }
     }
+
+@Composable
+fun SearchFilter(query: String, onQuery: (String) -> Unit, options: List<String> = emptyList(), selected: String = "", onSelect: (String) -> Unit = {}) {
+    OutlinedTextField(query, onQuery, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(22.dp),
+        placeholder = { Text("جستجو") }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Soft) })
+    if (options.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { FilterChip(selected == it, { onSelect(it) }, { Text(it) }) }
+    }
+}

@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.p2p
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
@@ -182,7 +185,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
 
     Column(Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text("P2P", color = Accent, fontSize = 46.sp)
+        Logo(220.dp)
         Spacer(Modifier.height(8.dp))
         Text(if (registerMode) "ساخت حساب کاربری" else "ورود به حساب کاربری", color = TextWhite, fontSize = 22.sp)
         Spacer(Modifier.height(25.dp))
@@ -451,7 +454,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = { onOpenChat(handle) }) { Text("🔖 پیام‌های ذخیره‌شده", color = Accent) }
                     if (conversations.isEmpty()) Text("هنوز گفتگویی ندارید.", color = GrayText)
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations, key = { it.handle }) { c ->
+                    var unread by remember { mutableStateOf("همه") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("همه", "خوانده‌نشده").forEach { FilterChip(unread == it, { unread = it }, { Text(it) }) } }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { unread == "همه" || it.unread > 0 }, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(CardBackground).clickable { onOpenChat(c.handle) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box {
@@ -471,7 +476,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }
                 "گروه‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     SectionHeader("گروه‌ها") { dialog = "create_group"; titleInput = ""; descriptionInput = "" }
-                    LazyColumn { items(groups, key = { it.optInt("id") }) { g ->
+                    var q by remember { mutableStateOf("") }
+                    SearchFilter(q, { q = it })
+                    LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
                         ListRow(g.optString("title"), "${g.optInt("member_count")} عضو", g.optString("avatar_url")) { openDetail("group", g) }
                     } }
                     if (groups.isEmpty()) Text("هنوز گروهی نساخته‌اید.", color = GrayText)
@@ -479,7 +486,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 "کانال‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     SectionHeader("کانال‌ها") { dialog = "create_channel"; titleInput = ""; descriptionInput = "" }
                     JoinChannel(token) { joined -> channels = listOf(joined) + channels.filter { it.optInt("id") != joined.optInt("id") }; openDetail("channel", joined) }
-                    LazyColumn { items(channels, key = { it.optInt("id") }) { c ->
+                    var q by remember { mutableStateOf("") }
+                    var filter by remember { mutableStateOf("همه") }
+                    SearchFilter(q, { q = it }, listOf("همه", "عمومی", "خصوصی"), filter) { filter = it }
+                    LazyColumn { items(channels.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) && (filter == "همه" || (it.optString("visibility") == "private") == (filter == "خصوصی")) }, key = { it.optInt("id") }) { c ->
                         ListRow(c.optString("title"), if (c.optString("visibility") == "private") "خصوصی" else "عمومی", c.optString("avatar_url")) { openDetail("channel", c) }
                     } }
                     if (channels.isEmpty()) Text("هنوز کانالی ندارید.", color = GrayText)
@@ -487,7 +497,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 "تلگرام" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     SectionHeader("تلگرام") { dialog = "add_telegram"; telegramInput = "" }
                     Text("فقط کانال‌های عمومی قابل پیش‌نمایش هستند.", color = GrayText, fontSize = 12.sp)
-                    LazyColumn { items(telegrams, key = { it.optInt("id") }) { t ->
+                    var q by remember { mutableStateOf("") }
+                    SearchFilter(q, { q = it })
+                    LazyColumn { items(telegrams.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { t ->
                         ListRow(t.optString("title").ifBlank { "@" + t.optString("channel_username") }, "@" + t.optString("channel_username"), t.optString("avatar_url")) { readTelegram(t) }
                     } }
                     if (telegrams.isEmpty()) Text("هنوز کانال تلگرامی اضافه نکرده‌اید.", color = GrayText)
@@ -588,11 +600,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }
                 if (isGroup || "post" in perms) {
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AttachButtons(token) { marker -> detailInput = marker; sendDetail() }
-                        OutlinedTextField(detailInput, { detailInput = it }, modifier = Modifier.weight(1f),
-                            placeholder = { Text(if (isGroup) "پیام گروه..." else "متن پست...") }, maxLines = 4)
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = { sendDetail() }, enabled = detailInput.isNotBlank()) { Text(if (isGroup) "ارسال" else "انتشار") }
+                        AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
                     }
                 } else if (!isGroup) {
                     Text("فقط صاحب کانال می‌تواند پست منتشر کند.", color = GrayText,
@@ -957,18 +965,14 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { if (editing != null) input = ""; editing = null; replyTo = null }) { Text("✕", color = GrayText) }
         }
         Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AttachButtons(token) { marker -> call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", marker).put("reply_to", replyTo?.id ?: 0)) { replyTo = null } }
-            OutlinedTextField(input, { input = it }, placeholder = { Text("پیام…") }, shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.weight(1f), maxLines = 4)
-            Spacer(Modifier.width(8.dp))
-            FloatingActionButton(containerColor = Accent, onClick = {
+            AttachButtons(token, input, { input = it }, "پیام…", onText = {
                 val text = input.trim()
                 if (text.isNotBlank() && !sending) {
                     val edit = editing
                     if (edit != null) call("/api/messages/${edit.id}/edit", JSONObject().put("body", text)) { input = ""; editing = null }
                     else call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", text).put("reply_to", replyTo?.id ?: 0)) { input = ""; replyTo = null }
                 }
-            }) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
+            }) { marker -> call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", marker).put("reply_to", replyTo?.id ?: 0)) { replyTo = null } }
         }
     }
 }
@@ -1009,7 +1013,7 @@ private fun shrink(bytes: ByteArray): ByteArray {
 }
 
 @Composable
-private fun AttachButtons(token: String, onSend: (String) -> Unit) {
+private fun RowScope.AttachButtons(token: String, value: String, onValue: (String) -> Unit, hint: String, onText: () -> Unit, onSend: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -1087,9 +1091,14 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { recorder?.release() } }
 
-    if (busy) CircularProgressIndicator(Modifier.size(28.dp), color = Accent)
-    else {
-        IconButton(onClick = { sheet = true }) { Icon(Icons.Default.AttachFile, "پیوست", tint = Accent) }
+    OutlinedTextField(value, onValue, placeholder = { Text(hint) }, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f), maxLines = 4,
+        trailingIcon = {
+            if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = Accent)
+            else IconButton(onClick = { sheet = true }) { Icon(Icons.Default.AttachFile, "پیوست", tint = Accent) }
+        })
+    Spacer(Modifier.width(8.dp))
+    if (value.isNotBlank() && recorder == null) FilledIconButton(onClick = onText, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Send, "ارسال") }
+    else if (!busy) {
         if (recorder != null) RecordingBubble(levels, seconds, cancelling)
         val grow by androidx.compose.animation.core.animateDpAsState(if (recorder != null) 62.dp else 46.dp, label = "mic")
         Box(contentAlignment = Alignment.Center, modifier = Modifier.pointerInput(Unit) {
@@ -1117,15 +1126,15 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
     }
     if (sheet) AttachSheet({ sheet = false }) { sheet = false; picker.launch(it) }
     pending?.let { file ->
-        AlertDialog(onDismissRequest = { pending = null; caption = "" },
-            title = { Text(file.second, fontSize = 14.sp, maxLines = 1) },
-            text = { Column {
+        @OptIn(ExperimentalMaterial3Api::class)
+        ModalBottomSheet({ pending = null; caption = "" }) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+                Text(file.second, fontSize = 14.sp, maxLines = 1)
                 val image = remember(file) { if (file.third.startsWith("image/")) android.graphics.BitmapFactory.decodeByteArray(file.first, 0, file.first.size) else null }
                 if (image != null) Image(image.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 300.dp))
                 Text("${file.first.size / 1024} KB", color = GrayText, fontSize = 12.sp)
                 OutlinedTextField(caption, { caption = it }, placeholder = { Text("توضیح اضافه کنید...") })
-            } },
-            confirmButton = { Button(onClick = {
+            Button(onClick = {
                 val text = caption.trim(); val deliver = latest
                 pending = null; caption = ""; busy = true
                 scope.launch {
@@ -1133,8 +1142,9 @@ private fun AttachButtons(token: String, onSend: (String) -> Unit) {
                     catch (e: Exception) { toast(e.message ?: "ارسال ناموفق بود") }
                     busy = false
                 }
-            }) { Text("ارسال") } },
-            dismissButton = { TextButton(onClick = { pending = null; caption = "" }) { Text("انصراف") } })
+            }, modifier = Modifier.fillMaxWidth()) { Text("ارسال") }
+            }
+        }
     }
 }
 
@@ -1165,10 +1175,9 @@ private fun RemoteImage(url: String) {
                         }
                     }
                     .graphicsLayer(scaleX = scale, scaleY = scale, translationX = shift.x, translationY = shift.y))
-            Row(Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
-                TextButton(onClick = { saveMedia(context, url, "p2p.jpg", "image/jpeg", false) }) { Text("⬇ کیفیت اصلی", color = Color.White) }
-                TextButton(onClick = { saveMedia(context, url, "p2p-small.jpg", "image/jpeg", true) }) { Text("⬇ کم‌حجم", color = Color.White) }
-            }
+            ViewerBar(url, "p2p.jpg", Modifier.align(Alignment.BottomCenter),
+                save = { saveMedia(context, url, "p2p.jpg", "image/jpeg", false) },
+                small = { saveMedia(context, url, "p2p-small.jpg", "image/jpeg", true) })
         }
     }
 }
@@ -1189,7 +1198,9 @@ private fun FullScreen(onClose: () -> Unit, content: @Composable BoxScope.() -> 
 private fun VideoButton(url: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("▶ پخش ویدئو", color = Color.White) }
+    Box(Modifier.size(240.dp, 140.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).clickable { open = true }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(56.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) { Text("▶", color = Color.White, fontSize = 22.sp) }
+    }
     if (open) FullScreen({ open = false }) {
         var file by remember { mutableStateOf<java.io.File?>(null) }
         var failed by remember { mutableStateOf(false) }
@@ -1218,7 +1229,7 @@ private fun VideoButton(url: String) {
                 }
             },
             modifier = Modifier.fillMaxWidth().align(Alignment.Center))
-        TextButton(onClick = { saveMedia(context, url, "p2p.mp4", "video/mp4", false) }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("⬇ ذخیره", color = Color.White) }
+        ViewerBar(url, "p2p.mp4", Modifier.align(Alignment.TopCenter).padding(top = 64.dp), save = { saveMedia(context, url, "p2p.mp4", "video/mp4", false) })
     }
 }
 
@@ -1374,23 +1385,6 @@ private fun FileAction(label: String, url: String, name: String, mime: String, o
 @Composable private fun OpenButton(label: String, url: String, mime: String) = FileAction(label, url, "p2p-" + System.currentTimeMillis(), mime, true)
 
 @Composable
-private fun VoicePlayer(url: String) {
-    var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-    DisposableEffect(url) { onDispose { player?.release(); player = null } }
-    TextButton(onClick = {
-        if (player != null) { player?.release(); player = null }
-        else runCatching {
-            val p = android.media.MediaPlayer()
-            p.setDataSource(url)
-            p.setOnPreparedListener { it.start() }
-            p.setOnCompletionListener { it.release(); player = null }
-            p.prepareAsync()
-            player = p
-        }
-    }) { Text(if (player != null) "⏹ توقف" else "▶ پخش صوت", color = Color.White) }
-}
-
-@Composable
 private fun MessageBody(raw: String) {
     val quoted = replyPattern.find(raw)
     if (quoted != null) Text("↩ " + quoted.groupValues[1], color = GrayText, fontSize = 12.sp, maxLines = 2)
@@ -1407,7 +1401,10 @@ private fun MessageBody(raw: String) {
             "image" -> RemoteImage(url)
             "video" -> VideoButton(url)
             "audio" -> VoicePlayer(url)
-            else -> Text("📎 " + name, color = TextWhite)
+            else -> {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                FileCard(url, name) { saveMedia(context, url, name, "application/octet-stream", false) }
+            }
         }
         val caption = body.substring(m.range.last + 1).trim()
         if (caption.isNotBlank()) Text(caption, color = TextWhite, fontSize = 15.sp)
