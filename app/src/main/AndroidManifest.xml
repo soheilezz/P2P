@@ -9,6 +9,7 @@
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:name="com.example.p2p.MainActivity"
             android:exported="true">
 

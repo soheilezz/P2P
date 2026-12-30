@@ -142,7 +142,8 @@ fun FileCard(url: String, name: String, save: () -> Unit) {
             Text(type.ifBlank { "FILE" }, color = Color.White, fontSize = 11.sp)
         }
         Spacer(Modifier.width(10.dp))
-        Column { Text(name, color = Color.White, fontSize = 14.sp, maxLines = 2); Text("برای دیدن بزنید", color = Color(0xFFC4B5FD), fontSize = 11.sp) }
+        Column(Modifier.weight(1f)) { Text(name, color = Color.White, fontSize = 14.sp, maxLines = 2); Text("برای دیدن بزنید", color = Color(0xFFC4B5FD), fontSize = 11.sp) }
+        DownloadButton(save)
     }
     if (open) Dialog({ open = false }, DialogProperties(usePlatformDefaultWidth = false)) {
         val context = LocalContext.current

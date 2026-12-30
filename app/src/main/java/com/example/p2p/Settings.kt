@@ -3,6 +3,8 @@ package com.example.p2p
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -28,11 +30,12 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
     fun size() = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1024
     var cache by remember { mutableLongStateOf(size()) }
     var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
         Text("تنظیمات", fontSize = 22.sp, color = Color.White)
         Toggle("drop", "انیمیشن قطره‌ای نوار پایین")
         Toggle("haptic", "لرزش هنگام نگه داشتن")
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        MoreSettings()
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
             Text("پاک کردن حافظه موقت ($cache KB)")
         }

@@ -97,7 +97,7 @@ private fun RemoveDialog(token: String, title: String, actions: List<Pair<String
         dismissButton = { TextButton(onClick = close) { Text("انصراف") } })
 }
 
-private fun apiRequest(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject {
+internal fun apiRequest(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject {
     val c = URL("$SERVER_URL$path").openConnection() as HttpURLConnection
     try {
         c.requestMethod = method
@@ -172,8 +172,16 @@ class MainActivity : ComponentActivity() {
                 extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(12.dp),
                 medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp)
             )) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl,
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale * textScale)) {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
+                    sessionToken = token
+                    val host = androidx.compose.ui.platform.LocalContext.current
+                    LaunchedEffect(Unit) {
+                        val ui = host.getSharedPreferences("ui", 0)
+                        textScale = ui.getFloat("scale", 1f); secureScreen(host, ui.getBoolean("secure", false))
+                    }
                 var name by remember { mutableStateOf(prefs.getString("name", "") ?: "") }
                 var handle by remember { mutableStateOf(prefs.getString("handle", "") ?: "") }
                 var selectedChat by remember { mutableStateOf("") }
@@ -572,6 +580,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }
                 "گروه‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     SectionHeader("گروه‌ها") { dialog = "create_group"; titleInput = ""; descriptionInput = "" }
+                    JoinGroup { refresh() }
                     var q by remember { mutableStateOf("") }
                     SearchFilter(q, { q = it })
                     LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
@@ -668,14 +677,15 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         }
         val perms = channelInfo.optJSONArray("perms")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val visitor = !isGroup && channelInfo.has("role") && channelInfo.optString("role").isBlank()
-        if (infoOpen) ChannelInfo(token, activeId, channelInfo, perms, onClose = { infoOpen = false },
+        if (infoOpen && isGroup) GroupSettings(activeId, { infoOpen = false }) { bytes, mime -> mediaPattern.find(upload(token, bytes, "group.jpg", mime))!!.groupValues[1] }
+        if (infoOpen && !isGroup) ChannelInfo(token, activeId, channelInfo, perms, onClose = { infoOpen = false },
             onChanged = { infoVersion++ },
             onLeft = { infoOpen = false; dialog = ""; channels = channels.filter { it.optInt("id") != activeId } })
         Column(Modifier.fillMaxSize().background(DarkBackground)) {
             Row(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { dialog = ""; showMembers = false }) { Text("‹", color = Accent, fontSize = 28.sp) }
-                if (!isGroup) { Box(Modifier.clickable { infoOpen = true }) { RemoteAvatar(channelInfo.optString("avatar_url"), activeTitle, 42.dp) }; Spacer(Modifier.width(8.dp)) }
-                Column(Modifier.weight(1f).clickable { if (!isGroup) infoOpen = true }) {
+                Box(Modifier.clickable { infoOpen = true }) { RemoteAvatar(channelInfo.optString("avatar_url"), activeTitle, 42.dp) }; Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f).clickable { infoOpen = true }) {
                     Text(activeTitle, color = TextWhite, fontSize = 19.sp)
                     Text(if (isGroup) "گفتگوی گروهی" else "کانال", color = GrayText, fontSize = 12.sp)
                 }
@@ -770,7 +780,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                                 }
                             }
                             if (audio.isNotBlank()) VoicePlayer(audio)
-                            Text(post.optString("text").ifBlank { post.optString("url") }, color = TextWhite, fontSize = 15.sp)
+                            val shown = post.optString("text").ifBlank { post.optString("url") }
+                            val copier = LocalClipboardManager.current
+                            androidx.compose.foundation.text.selection.SelectionContainer { Text(shown, color = TextWhite, fontSize = 15.sp) }
+                            TextButton(onClick = { copier.setText(AnnotatedString(shown)) }) { Text("⧉ کپی متن", color = Accent, fontSize = 12.sp) }
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = Accent, fontSize = 12.sp)
                         }
                     }
@@ -1093,7 +1106,9 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             Text((if (editing != null) "ویرایش: " else "پاسخ به: ") + previewText(context.body), color = Accent, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             TextButton(onClick = { if (editing != null) input = ""; editing = null; replyTo = null }) { Text("✕", color = GrayText) }
         }
-        Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (peer.optBoolean("blocked")) Text("امکان ارسال پیام در این گفتگو وجود ندارد", color = GrayText,
+            modifier = Modifier.fillMaxWidth().background(CardBackground).padding(18.dp))
+        else Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AttachButtons(token, input, { input = it }, "پیام…", onText = {
                 val text = input.trim()
                 if (text.isNotBlank() && !sending) {
@@ -1347,7 +1362,7 @@ private fun VideoButton(url: String, poster: String = "") {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.size(240.dp, 140.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).clickable { open = true }, contentAlignment = Alignment.Center) {
         if (poster.isNotBlank()) Poster(poster)
-        Box(Modifier.size(56.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) { Text("▶", color = Color.White, fontSize = 22.sp) }
+        PlayBadge()
     }
     if (open) FullScreen({ open = false }) {
         var file by remember { mutableStateOf<java.io.File?>(null) }
@@ -1368,15 +1383,7 @@ private fun VideoButton(url: String, poster: String = "") {
         }
         val ready = file
         if (ready == null) Text(if (failed) "ویدئو دریافت نشد" else "در حال دریافت…", color = Color.White, modifier = Modifier.align(Alignment.Center))
-        else androidx.compose.ui.viewinterop.AndroidView(
-            factory = { c ->
-                android.widget.VideoView(c).apply {
-                    setMediaController(android.widget.MediaController(c).also { it.setAnchorView(this) })
-                    setVideoPath(ready.absolutePath)
-                    start()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().align(Alignment.Center))
+        else VideoScreen(ready)
         ViewerBar(url, "p2p.mp4", Modifier.align(Alignment.TopCenter).padding(top = 64.dp), save = { saveMedia(context, url, "p2p.mp4", "video/mp4", false) })
     }
 }
