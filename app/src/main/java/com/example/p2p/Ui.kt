@@ -152,3 +152,58 @@ fun MessageSheet(
         deleteAll?.let { DropdownMenuItem(text = { Text("حذف برای همه", color = Color(0xFFFF7B93)) }, onClick = it) }
     }
 }
+
+@Composable
+fun SectionHeader(title: String, add: () -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(title, color = Color.White, fontSize = 24.sp, modifier = Modifier.weight(1f))
+    FilledIconButton(onClick = add) { Icon(Icons.Default.Add, "افزودن") }
+}
+
+@Composable
+fun ListRow(title: String, sub: String, avatar: String, click: () -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(22.dp)).background(Panel)
+        .clickable(onClick = click).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(CircleShape)) { RemoteAvatar(avatar, title, 48.dp) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1)
+            if (sub.isNotBlank()) Text(sub, color = Color(0xFF9D97C4), fontSize = 12.sp, maxLines = 1)
+        }
+    }
+
+@Composable
+fun ProfileHeader(avatar: String, name: String, handle: String, badge: @Composable () -> Unit = {}) =
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) { drawArc(Purple, 120f, 270f, false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round)) }
+            Box(Modifier.size(112.dp).clip(CircleShape)) { RemoteAvatar(avatar, name, 112.dp) }
+            Box(Modifier.align(Alignment.BottomEnd)) { badge() }
+        }
+        Text(name, color = Color.White, fontSize = 22.sp, modifier = Modifier.padding(top = 10.dp))
+        Text(handle, color = Soft, fontSize = 13.sp)
+    }
+
+@Composable
+fun AboutCard(bio: String) {
+    if (bio.isNotBlank()) Column(Modifier.fillMaxWidth().background(Chip, RoundedCornerShape(20.dp)).padding(16.dp)) {
+        Text("درباره", color = Color(0xFF9D97C4), fontSize = 12.sp)
+        Text(bio, color = Color.White, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun QuickAction(icon: ImageVector, label: String, click: () -> Unit) = Tile(icon, label, Chip, click)
+
+@Composable
+fun ContactSheet(avatar: String, name: String, handle: String, bio: String, close: () -> Unit) =
+    ModalBottomSheet(close, containerColor = Panel) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            ProfileHeader(avatar, name, handle)
+            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                QuickAction(Icons.Default.Chat, "پیام", close)
+                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(handle)) }
+            }
+            AboutCard(bio)
+        }
+    }

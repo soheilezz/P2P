@@ -1,5 +1,9 @@
 package com.example.p2p
 
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Delete
@@ -447,9 +451,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = { onOpenChat(handle) }) { Text("🔖 پیام‌های ذخیره‌شده", color = Accent) }
                     if (conversations.isEmpty()) Text("هنوز گفتگویی ندارید.", color = GrayText)
-                    LazyColumn { items(conversations, key = { it.handle }) { c ->
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .clickable { onOpenChat(c.handle) }.padding(horizontal = 4.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .background(CardBackground).clickable { onOpenChat(c.handle) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box {
                                 Box(Modifier.size(52.dp).clip(CircleShape)) { RemoteAvatar(c.avatar, c.name, 52.dp) }
                                 if (c.online) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(Online, CircleShape))
@@ -466,82 +470,43 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     } }
                 }
                 "گروه‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("گروه‌های من", color = TextWhite, fontSize = 21.sp, modifier = Modifier.weight(1f))
-                        Button(onClick = { dialog = "create_group"; titleInput = ""; descriptionInput = "" }) { Text("ساخت گروه") }
-                    }
+                    SectionHeader("گروه‌ها") { dialog = "create_group"; titleInput = ""; descriptionInput = "" }
                     LazyColumn { items(groups, key = { it.optInt("id") }) { g ->
-                        Card(Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { openDetail("group", g) },
-                            colors = CardDefaults.cardColors(containerColor = CardBackground)) {
-                            Column(Modifier.padding(15.dp)) {
-                                Text(g.optString("title"), color = TextWhite, fontSize = 17.sp)
-                                Text(g.optString("description"), color = GrayText)
-                                Text("${g.optInt("member_count")} عضو", color = Accent, fontSize = 12.sp)
-                            }
-                        }
+                        ListRow(g.optString("title"), "${g.optInt("member_count")} عضو", g.optString("avatar_url")) { openDetail("group", g) }
                     } }
                     if (groups.isEmpty()) Text("هنوز گروهی نساخته‌اید.", color = GrayText)
                 }
                 "کانال‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("کانال‌ها", color = TextWhite, fontSize = 21.sp, modifier = Modifier.weight(1f))
-                        Button(onClick = { dialog = "create_channel"; titleInput = ""; descriptionInput = "" }) { Text("ساخت کانال") }
-                    }
+                    SectionHeader("کانال‌ها") { dialog = "create_channel"; titleInput = ""; descriptionInput = "" }
                     JoinChannel(token) { joined -> channels = listOf(joined) + channels.filter { it.optInt("id") != joined.optInt("id") }; openDetail("channel", joined) }
                     LazyColumn { items(channels, key = { it.optInt("id") }) { c ->
-                        Card(Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { openDetail("channel", c) },
-                            colors = CardDefaults.cardColors(containerColor = CardBackground)) {
-                            Column(Modifier.padding(15.dp)) {
-                                Text(c.optString("title"), color = TextWhite, fontSize = 17.sp)
-                                Text(c.optString("description"), color = GrayText)
-                                Text(if (c.optString("visibility") == "private") "خصوصی" else "عمومی", color = Accent, fontSize = 12.sp)
-                            }
-                        }
+                        ListRow(c.optString("title"), if (c.optString("visibility") == "private") "خصوصی" else "عمومی", c.optString("avatar_url")) { openDetail("channel", c) }
                     } }
                     if (channels.isEmpty()) Text("هنوز کانالی ندارید.", color = GrayText)
                 }
                 "تلگرام" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("کانال‌های تلگرام", color = TextWhite, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                        Button(onClick = { dialog = "add_telegram"; telegramInput = "" }) { Text("افزودن") }
-                    }
+                    SectionHeader("تلگرام") { dialog = "add_telegram"; telegramInput = "" }
                     Text("فقط کانال‌های عمومی قابل پیش‌نمایش هستند.", color = GrayText, fontSize = 12.sp)
                     LazyColumn { items(telegrams, key = { it.optInt("id") }) { t ->
-                        Card(Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { readTelegram(t) },
-                            colors = CardDefaults.cardColors(containerColor = CardBackground)) {
-                            Column(Modifier.padding(14.dp)) {
-                                Text(t.optString("title").ifBlank { "@" + t.optString("channel_username") }, color = TextWhite)
-                                Text(t.optString("channel_url"), color = Accent, fontSize = 12.sp)
-                                Text("نمایش پست‌های عمومی", color = GrayText, fontSize = 12.sp)
-                            }
-                        }
+                        ListRow(t.optString("title").ifBlank { "@" + t.optString("channel_username") }, "@" + t.optString("channel_username"), t.optString("avatar_url")) { readTelegram(t) }
                     } }
                     if (telegrams.isEmpty()) Text("هنوز کانال تلگرامی اضافه نکرده‌اید.", color = GrayText)
                 }
                 "پروفایل" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
-                    Text("پروفایل من", color = TextWhite, fontSize = 22.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = CardBackground), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box {
-                                    RemoteAvatar(avatarUrl, profileName, 72.dp)
-                                    Box(Modifier.align(Alignment.BottomEnd)) { AvatarPicker(token) { avatarUrl = it } }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(profileName, color = TextWhite, fontSize = 18.sp)
-                                    Text(shownHandle(handle), color = Accent, fontSize = 13.sp)
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedTextField(profileName, { profileName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true)
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth(), label = { Text("درباره من") }, minLines = 3)
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { saveProfile() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیره پروفایل") }
-                        }
+                    var editing by remember { mutableStateOf(false) }
+                    val clipboard = LocalClipboardManager.current
+                    ProfileHeader(avatarUrl, profileName, shownHandle(handle)) { AvatarPicker(token) { avatarUrl = it } }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        QuickAction(Icons.Default.Edit, "ویرایش") { editing = !editing }
+                        QuickAction(Icons.Default.Bookmark, "ذخیره‌ها") { onOpenChat(handle) }
+                        QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString(shownHandle(handle))) }
+                        QuickAction(Icons.Default.ExitToApp, "خروج", onLogout)
                     }
+                    if (editing) {
+                        OutlinedTextField(profileName, { profileName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true)
+                        OutlinedTextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth(), label = { Text("درباره من") }, minLines = 3)
+                        Button(onClick = { saveProfile(); editing = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("ذخیره پروفایل") }
+                    } else AboutCard(bio)
                 }
             }
         }
@@ -793,17 +758,7 @@ private fun ProfileDialog(token: String, handle: String, onClose: () -> Unit) {
             }.getOrDefault(JSONObject())
         }
     }
-    AlertDialog(onDismissRequest = onClose, confirmButton = { TextButton(onClick = onClose) { Text("بستن") } },
-        text = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(130.dp).clip(CircleShape)) { RemoteAvatar(user.optString("avatar_url"), user.optString("name", handle), 130.dp) }
-                Spacer(Modifier.height(12.dp))
-                Text(user.optString("name"), fontSize = 20.sp)
-                Text(shownHandle(handle), color = Accent)
-                Spacer(Modifier.height(8.dp))
-                Text(user.optString("bio").ifBlank { "بیو ندارد" }, color = GrayText)
-            }
-        })
+    ContactSheet(user.optString("avatar_url"), user.optString("name", handle), shownHandle(handle), user.optString("bio"), onClose)
 }
 
 @Composable
