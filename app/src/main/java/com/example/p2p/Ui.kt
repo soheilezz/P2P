@@ -89,15 +89,19 @@ fun NotchBar(tab: String, onLogout: () -> Unit, onTab: (String) -> Unit) {
 @Composable
 private fun Wheel(start: Int, close: () -> Unit, pick: (String) -> Unit) {
     var at by remember { mutableFloatStateOf(start.toFloat()) }
+    val shown = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
     val entries = tabs + ("تنظیمات" to Icons.Default.Settings)
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Night).clickable { close() }
                 .draggable(rememberDraggableState { at = (at - it / 220f).coerceIn(0f, entries.lastIndex.toFloat()) },
                     Orientation.Vertical, onDragStopped = { at = at.roundToInt().toFloat() })) {
+                Box(Modifier.align(Alignment.TopStart).padding(24.dp).alpha(shown.value)) { Logo(130.dp) }
                 entries.forEachIndexed { i, (label, icon) ->
+                    val slide = ((1f - shown.value) * (120 + 40 * abs(i - at))).dp
                     val d = i - at; val on = abs(d) < .5f
-                    Row(Modifier.offset(x = maxWidth - 280.dp + (7 * d * d).dp, y = maxHeight / 2 + (84 * d).dp - 26.dp)
+                    Row(Modifier.offset(x = maxWidth - 280.dp + (7 * d * d).dp + slide, y = maxHeight / 2 + (84 * d).dp - 26.dp)
                         .width(220.dp).graphicsLayerCompat(-d * 5, 1f - min(abs(d) * .2f, .7f)).clickable { pick(label) },
                         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                         Text(label, color = Color.White, fontSize = if (on) 18.sp else 15.sp)

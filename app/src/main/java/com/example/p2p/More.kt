@@ -111,6 +111,7 @@ fun GroupSettings(id: Int, close: () -> Unit, photo: suspend (ByteArray, String)
                 ProfileHeader(data.optString("avatar_url"), data.optString("title"), "${data.optInt("members")} عضو")
                 if (manage) {
                     TextButton(onClick = { picker.launch("image/*") }) { Text("تغییر عکس گروه") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Text("جلوگیری از اسکرین‌شات", Modifier.weight(1f)); ProtectToggle("kind=group&id=$id", false) }
                     OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("نام گروه") })
                     OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth(), label = { Text("توضیحات") })
                     Button(onClick = { run { call("/api/groups/$id/update", JSONObject().put("title", title).put("description", about)); load(); toast(context, "ذخیره شد") } },
@@ -152,6 +153,7 @@ fun VideoScreen(file: java.io.File) {
     var at by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(0) }
     var wide by remember { mutableStateOf(false) }
+    var ratio by remember { mutableFloatStateOf(16f / 9f) }
     DisposableEffect(Unit) { onDispose { activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED } }
     LaunchedEffect(view) { while (view != null) { at = view!!.currentPosition; total = view!!.duration.coerceAtLeast(0); playing = view!!.isPlaying; delay(250) } }
     fun seek(by: Int) { view?.let { it.seekTo((it.currentPosition + by).coerceIn(0, total)) } }
@@ -161,8 +163,10 @@ fun VideoScreen(file: java.io.File) {
         Box(Modifier.fillMaxSize().pointerInput(total) {
             detectTapGestures(onTap = { toggle() }, onDoubleTap = { seek(if (it.x < size.width / 2) -10000 else 10000) })
         }) {
-            AndroidView(factory = { c -> android.widget.VideoView(c).apply { setVideoPath(file.absolutePath); start(); view = this } },
-                modifier = Modifier.align(Alignment.Center))
+            AndroidView(factory = { c -> android.widget.VideoView(c).apply {
+                setOnPreparedListener { if (it.videoHeight > 0) ratio = it.videoWidth.toFloat() / it.videoHeight }
+                setVideoPath(file.absolutePath); start(); view = this } },
+                modifier = Modifier.align(Alignment.Center).aspectRatio(ratio))
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xAA000000)).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Slider(at.toFloat(), { at = it.toInt(); view?.seekTo(at) }, valueRange = 0f..total.coerceAtLeast(1).toFloat())
                 Row(verticalAlignment = Alignment.CenterVertically) {
