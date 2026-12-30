@@ -99,7 +99,7 @@ fun VoicePlayer(url: String) {
             n.setDataSource(url)
             n.setOnPreparedListener { loading = false; start(it) }
             n.setOnCompletionListener { playing = false; progress = 0f }
-            n.setOnErrorListener { it.release(); player = null; loading = false; playing = false; true }
+            n.setOnErrorListener { mp, _, _ -> mp.release(); player = null; loading = false; playing = false; true }
             player = n; loading = true
             n.prepareAsync()
         }.onFailure { loading = false }
