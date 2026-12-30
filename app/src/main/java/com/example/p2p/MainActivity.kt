@@ -132,6 +132,11 @@ private fun clockText(iso: String): String = runCatching {
         .format(java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm"))
 }.getOrDefault("")
 
+/** A channel post to open, set by tapping a "forwarded from" line: channel id to post id. */
+private var jumpTo by mutableStateOf<Pair<Int, Long>?>(null)
+/** The person whose profile sheet is open. */
+private var profileOf by mutableStateOf<String?>(null)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,13 +163,17 @@ class MainActivity : ComponentActivity() {
                         token = t; name = n; handle = h
                         prefs.edit().putString("token", t).putString("name", n).putString("handle", h).apply()
                     }
-                } else if (selectedChat.isNotBlank()) {
+                } else if (selectedChat.isNotBlank() && jumpTo == null) {
                     ChatScreen(token, handle, selectedChat) { selectedChat = "" }
                 } else {
                     HomeScreen(name, handle, token, onOpenChat = { selectedChat = cleanHandle(it) },
                         onProfileName = { name = it }, onLogout = {
                             prefs.edit().clear().apply(); token = ""; name = ""; handle = ""; selectedChat = ""
                         })
+                }
+                if (jumpTo != null) LaunchedEffect(jumpTo) { selectedChat = "" }
+                profileOf?.let { person ->
+                    PersonSheet(token, person, onClose = { profileOf = null }) { profileOf = null; selectedChat = cleanHandle(person) }
                 }
                 }
             }
@@ -248,6 +257,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String) -> Unit,
                onProfileName: (String) -> Unit, onLogout: () -> Unit) {
@@ -324,10 +334,14 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         }.start()
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     var roomReply by remember { mutableStateOf("") }
+    var target by remember { mutableLongStateOf(0L) }
+    var stats by remember { mutableStateOf(JSONObject()) }
 
     fun openDetail(kind: String, item: JSONObject) {
         roomReply = ""
+        target = 0L
         activeKind = kind; activeId = item.optInt("id"); activeTitle = item.optString("title")
         activeCanPost = kind == "group" || item.optInt("owner_id") == myUserId
         showMembers = false
@@ -341,6 +355,25 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             } catch (e: Exception) { err = e.message ?: "خطا" }
             handler.post { activePosts = list; error = err; dialog = "detail" }
         }.start()
+    }
+
+    // Unread numbers and last messages for groups and channels.
+    LaunchedEffect(Unit) {
+        while (true) {
+            stats = withContext(Dispatchers.IO) { runCatching { apiRequest("/api/room-stats", token = token) }.getOrDefault(stats) }
+            delay(6000)
+        }
+    }
+    // Arriving from a "forwarded from" line.
+    LaunchedEffect(jumpTo) {
+        val (channel, post) = jumpTo ?: return@LaunchedEffect
+        val info = withContext(Dispatchers.IO) { runCatching { apiRequest("/api/channels/$channel/info", token = token) }.getOrNull() }
+        jumpTo = null
+        if (info == null) android.widget.Toast.makeText(context, "این کانال در دسترس شما نیست", android.widget.Toast.LENGTH_SHORT).show()
+        else {
+            openDetail("channel", JSONObject().put("id", channel).put("title", info.optString("title")))
+            target = post
+        }
     }
 
     fun sendDetail() {
@@ -456,16 +489,54 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     if (conversations.isEmpty()) Text("هنوز گفتگویی ندارید.", color = GrayText)
                     var unread by remember { mutableStateOf("همه") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("همه", "خوانده‌نشده").forEach { FilterChip(unread == it, { unread = it }, { Text(it) }) } }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { unread == "همه" || it.unread > 0 }, key = { it.handle }) { c ->
+                    var held by remember { mutableStateOf("") }
+                    var blocked by remember { mutableStateOf(listOf<String>()) }
+                    var pins by remember { mutableStateOf(context.getSharedPreferences("p2p_pins", 0).getStringSet("chats", emptySet())!!.toSet()) }
+                    val rowScope = rememberCoroutineScope()
+                    fun change(path: String, body: JSONObject, done: () -> Unit) {
+                        rowScope.launch {
+                            try { withContext(Dispatchers.IO) { apiRequest(path, "POST", token, body) }; done() }
+                            catch (e: Exception) { error = e.message ?: "خطا" }
+                        }
+                    }
+                    LaunchedEffect(Unit) {
+                        blocked = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val a = apiRequest("/api/blocked", token = token).getJSONArray("handles")
+                                (0 until a.length()).map { a.getString(it) }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { unread == "همه" || it.unread > 0 }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                            .background(CardBackground).clickable { onOpenChat(c.handle) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .background(CardBackground).combinedClickable(onClick = { onOpenChat(c.handle) }, onLongClick = { held = c.handle }).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            DropdownMenu(expanded = held == c.handle, onDismissRequest = { held = "" }) {
+                                DropdownMenuItem(text = { Text(if (c.handle in pins) "برداشتن سنجاق" else "سنجاق کردن") }, onClick = {
+                                    pins = if (c.handle in pins) pins - c.handle else pins + c.handle
+                                    context.getSharedPreferences("p2p_pins", 0).edit().putStringSet("chats", pins).apply()
+                                    held = ""
+                                })
+                                val isBlocked = c.handle in blocked
+                                DropdownMenuItem(text = { Text(if (isBlocked) "رفع مسدودیت" else "مسدود کردن") }, onClick = {
+                                    held = ""
+                                    change("/api/block", JSONObject().put("handle", c.handle).put("block", !isBlocked)) {
+                                        blocked = if (isBlocked) blocked - c.handle else blocked + c.handle
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text("حذف گفتگو برای من") }, onClick = {
+                                    held = ""; change("/api/chats/clear", JSONObject().put("with", c.handle).put("both", false)) { refresh() }
+                                })
+                                DropdownMenuItem(text = { Text("حذف برای هر دو") }, onClick = {
+                                    held = ""; change("/api/chats/clear", JSONObject().put("with", c.handle).put("both", true)) { refresh() }
+                                })
+                            }
                             Box {
                                 Box(Modifier.size(52.dp).clip(CircleShape)) { RemoteAvatar(c.avatar, c.name, 52.dp) }
                                 if (c.online) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(Online, CircleShape))
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
+                                Text((if (c.handle in pins) "📌 " else "") + c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
                                 Text((if (c.isMine) "شما: " else "") + previewText(c.lastMessage), color = GrayText, maxLines = 1, fontSize = 13.sp)
                             }
                             if (c.unread > 0) Box(Modifier.background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
@@ -479,18 +550,18 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     var q by remember { mutableStateOf("") }
                     SearchFilter(q, { q = it })
                     LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
-                        ListRow(g.optString("title"), "${g.optInt("member_count")} عضو", g.optString("avatar_url")) { openDetail("group", g) }
+                        RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id"))) { openDetail("group", g) }
                     } }
                     if (groups.isEmpty()) Text("هنوز گروهی نساخته‌اید.", color = GrayText)
                 }
                 "کانال‌ها" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     SectionHeader("کانال‌ها") { dialog = "create_channel"; titleInput = ""; descriptionInput = "" }
-                    JoinChannel(token) { joined -> channels = listOf(joined) + channels.filter { it.optInt("id") != joined.optInt("id") }; openDetail("channel", joined) }
+                    JoinChannel(token) { openDetail("channel", it); refresh() }
                     var q by remember { mutableStateOf("") }
                     var filter by remember { mutableStateOf("همه") }
                     SearchFilter(q, { q = it }, listOf("همه", "عمومی", "خصوصی"), filter) { filter = it }
                     LazyColumn { items(channels.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) && (filter == "همه" || (it.optString("visibility") == "private") == (filter == "خصوصی")) }, key = { it.optInt("id") }) { c ->
-                        ListRow(c.optString("title"), if (c.optString("visibility") == "private") "خصوصی" else "عمومی", c.optString("avatar_url")) { openDetail("channel", c) }
+                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id"))) { openDetail("channel", c) }
                     } }
                     if (channels.isEmpty()) Text("هنوز کانالی ندارید.", color = GrayText)
                 }
@@ -559,6 +630,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             }
         }
         val perms = channelInfo.optJSONArray("perms")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+        val visitor = !isGroup && channelInfo.has("role") && channelInfo.optString("role").isBlank()
         if (infoOpen) ChannelInfo(token, activeId, channelInfo, perms, onClose = { infoOpen = false },
             onChanged = { infoVersion++ },
             onLeft = { infoOpen = false; dialog = ""; channels = channels.filter { it.optInt("id") != activeId } })
@@ -592,12 +664,23 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
-                    roomName = activeTitle,
+                    roomName = activeTitle, target = target,
+                    allowForward = isGroup || !channelInfo.optBoolean("no_forward"),
                     onReply = { roomReply = it }, onRemoved = { gone -> activePosts = activePosts.filter { it.optLong("id") != gone } })
                 if (roomReply.isNotBlank()) Row(Modifier.fillMaxWidth().background(CardBackground).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("پاسخ به: " + roomReply, color = Accent, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
                     TextButton(onClick = { roomReply = "" }) { Text("✕", color = GrayText) }
                 }
+                if (visitor) Button(onClick = {
+                    val id = activeId
+                    Thread {
+                        val failed = runCatching { apiRequest("/api/channels/$id/join", "POST", token, JSONObject()) }.exceptionOrNull()
+                        handler.post {
+                            if (failed != null) error = failed.message ?: "خطا"
+                            else { infoVersion++; refresh() }
+                        }
+                    }.start()
+                }, modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text("عضو شدن در کانال") }
                 if (isGroup || "post" in perms) {
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
@@ -991,10 +1074,20 @@ private fun previewText(raw: String): String {
 }
 
 private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
-    if (bytes.size > 4_000_000) error("حجم فایل باید کمتر از ۴ مگابایت باشد")
+    if (bytes.size > 20_000_000) error("حجم فایل باید کمتر از ۲۰ مگابایت باشد")
     val id = withContext(Dispatchers.IO) {
-        apiRequest("/api/media", "POST", token, JSONObject().put("name", name).put("mime", mime)
-            .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))).getString("id")
+        val id = apiRequest("/api/upload", "POST", token, JSONObject().put("name", name).put("mime", mime)).getString("id")
+        // 600,000 bytes become 800,000 characters, so every piece decodes on its own.
+        var from = 0
+        var seq = 0
+        while (from < bytes.size) {
+            val to = minOf(from + 600_000, bytes.size)
+            val data = android.util.Base64.encodeToString(bytes, from, to - from, android.util.Base64.NO_WRAP)
+            apiRequest("/api/upload/$id", "POST", token, JSONObject().put("seq", seq).put("data", data))
+            from = to
+            seq++
+        }
+        id
     }
     val kind = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "video"; mime.startsWith("audio/") -> "audio"; else -> "file" }
     return "[[media:" + id + "|" + kind + "|" + name.replace("|", " ").replace("]", " ") + "]]"
@@ -1283,7 +1376,7 @@ private fun SwipeToReply(onReply: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun RoomMessages(
     modifier: Modifier, kind: String, roomId: Int, token: String, myHandle: String, posts: List<JSONObject>,
-    canManage: Boolean, canReply: Boolean, roomName: String, onReply: (String) -> Unit, onRemoved: (Long) -> Unit,
+    canManage: Boolean, canReply: Boolean, allowForward: Boolean, target: Long, roomName: String, onReply: (String) -> Unit, onRemoved: (Long) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1291,7 +1384,14 @@ private fun RoomMessages(
     val list = rememberLazyListState()
     var menuFor by remember { mutableLongStateOf(0L) }
     var forwarding by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(posts.lastOrNull()?.optLong("id")) { if (posts.isNotEmpty()) list.scrollToItem(posts.lastIndex) }
+    LaunchedEffect(posts.lastOrNull()?.optLong("id"), target) {
+        if (posts.isEmpty()) return@LaunchedEffect
+        val wanted = posts.indexOfFirst { it.optLong("id") == target }
+        list.scrollToItem(if (wanted >= 0) wanted else posts.lastIndex)
+        runCatching {
+            withContext(Dispatchers.IO) { apiRequest("/api/room-read", "POST", token, JSONObject().put("kind", kind).put("id", roomId).put("last", posts.last().optLong("id"))) }
+        }
+    }
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
     fun delete(id: Long, both: Boolean) {
         scope.launch {
@@ -1310,7 +1410,7 @@ private fun RoomMessages(
             val quote = previewText(body).take(60).replace("]", " ").replace("\n", " ")
             SwipeToReply(onReply = { if (canReply) onReply(quote) }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.Bottom) {
-                    if (mine) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp); Spacer(Modifier.width(6.dp)) }
+                    if (mine) { Box(Modifier.clickable { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) }; Spacer(Modifier.width(6.dp)) }
                     Box {
                         Column(Modifier.widthIn(max = 270.dp).clip(RoundedCornerShape(18.dp))
                             .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
@@ -1321,16 +1421,16 @@ private fun RoomMessages(
                         }
                         if (menuFor == id) MessageSheet({ menuFor = 0L },
                             reply = if (canReply) ({ onReply(quote); menuFor = 0L }) else null,
-                            copy = { clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(body)) body.substringAfter('\n', "") else body.replaceFirst(replyPattern, ""))); menuFor = 0L },
-                            forward = {
+                            copy = if (!allowForward) null else ({ clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(body)) body.substringAfter('\n', "") else body.replaceFirst(replyPattern, ""))); menuFor = 0L }),
+                            forward = if (!allowForward) null else ({
                                 val plain = body.replaceFirst(replyPattern, "")
-                                forwarding = if (forwardPattern.containsMatchIn(plain)) plain else "[[fwd:" + roomName.replace("]", " ") + "]]\n" + plain
-                                menuFor = 0L },
+                                forwarding = if (forwardPattern.containsMatchIn(plain)) plain else "[[fwd:" + roomName.replace("]", " ").replace("~", " ") + (if (kind == "channel") "~$roomId~$id" else "") + "]]\n" + plain
+                                menuFor = 0L }),
                             edit = null, save = { SaveItems(body) { menuFor = 0L } },
                             deleteMine = { menuFor = 0L; delete(id, false) },
                             deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null)
                     }
-                    if (!mine) { Spacer(Modifier.width(6.dp)); RemoteAvatar(post.optString("avatar_url"), name, 34.dp) }
+                    if (!mine) { Spacer(Modifier.width(6.dp)); Box(Modifier.clickable(enabled = post.optString("handle").isNotBlank()) { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) } }
                 }
             }
         }
@@ -1390,7 +1490,12 @@ private fun MessageBody(raw: String) {
     if (quoted != null) Text("↩ " + quoted.groupValues[1], color = GrayText, fontSize = 12.sp, maxLines = 2)
     val unquoted = raw.replaceFirst(replyPattern, "")
     val forwarded = forwardPattern.find(unquoted)
-    if (forwarded != null) Text("↪ فوروارد از " + forwarded.groupValues[1], color = Accent, fontSize = 12.sp)
+    if (forwarded != null) {
+        val source = forwarded.groupValues[1].split("~")
+        val channel = source.getOrNull(1)?.toIntOrNull()
+        Text("↪ فوروارد از " + source[0] + if (channel != null) " ‹" else "", color = Accent, fontSize = 12.sp,
+            modifier = Modifier.clickable(enabled = channel != null) { jumpTo = channel!! to (source.getOrNull(2)?.toLongOrNull() ?: 0L) })
+    }
     val body = unquoted.replaceFirst(forwardPattern, "")
     val m = mediaPattern.find(body)
     if (m == null) { Text(body, color = TextWhite, fontSize = 15.sp); return }
@@ -1417,38 +1522,38 @@ private val permNames = listOf("info" to "تغییر مشخصات و عکس", "p
     "members" to "دیدن اعضا", "add" to "افزودن و حذف عضو", "admins" to "تعیین مدیر")
 
 @Composable
-private fun JoinChannel(token: String, onJoined: (JSONObject) -> Unit) {
+private fun JoinChannel(token: String, onOpen: (JSONObject) -> Unit) {
     var query by remember { mutableStateOf("") }
-    var found by remember { mutableStateOf<JSONObject?>(null) }
+    var found by remember { mutableStateOf(listOf<JSONObject>()) }
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(query, { query = it; found = null; note = "" }, modifier = Modifier.weight(1f), singleLine = true,
-            placeholder = { Text("@نشانی یا لینک دعوت") })
-        TextButton(onClick = {
-            scope.launch {
-                try {
-                    found = withContext(Dispatchers.IO) {
-                        apiRequest("/api/find-channel?q=" + URLEncoder.encode(query.trim(), "UTF-8"), token = token).getJSONObject("channel")
-                    }
-                    note = ""
-                } catch (e: Exception) { note = e.message ?: "پیدا نشد" }
-            }
-        }) { Text("جستجو", color = Accent) }
+    fun invite() = query.contains("p2p://join/") || query.trim().matches(Regex("[a-f0-9]{16}"))
+    LaunchedEffect(query) {
+        note = ""
+        if (query.trim().length < 2 || invite()) { found = emptyList(); return@LaunchedEffect }
+        delay(400)
+        found = withContext(Dispatchers.IO) {
+            runCatching {
+                val a = apiRequest("/api/search-channels?q=" + URLEncoder.encode(query.trim(), "UTF-8"), token = token).getJSONArray("channels")
+                (0 until a.length()).map { a.getJSONObject(it) }
+            }.getOrDefault(emptyList())
+        }
     }
+    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        placeholder = { Text("پیدا کردن کانال: نام، @نشانی یا لینک دعوت") })
+    if (query.isNotBlank() && invite()) Button(onClick = {
+        scope.launch {
+            try {
+                val channel = withContext(Dispatchers.IO) { apiRequest("/api/find-channel", "POST", token, JSONObject().put("q", query.trim())).getJSONObject("channel") }
+                query = ""; onOpen(channel)
+            } catch (e: Exception) { note = e.message ?: "پیدا نشد" }
+        }
+    }) { Text("عضو شدن با لینک دعوت") }
     if (note.isNotBlank()) Text(note, color = Color(0xFFFF7777), fontSize = 12.sp)
-    found?.let { channel ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    found.forEach { channel ->
+        Row(Modifier.fillMaxWidth().clickable { query = ""; onOpen(channel) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RemoteAvatar(channel.optString("avatar_url"), channel.optString("title"), 40.dp)
             Text("  " + channel.optString("title"), color = TextWhite, modifier = Modifier.weight(1f))
-            Button(onClick = {
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) { apiRequest("/api/find-channel", "POST", token, JSONObject().put("q", query.trim())) }
-                        onJoined(channel); found = null; query = ""
-                    } catch (e: Exception) { note = e.message ?: "خطا" }
-                }
-            }) { Text("عضو شدن") }
         }
     }
 }
@@ -1520,6 +1625,10 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                         if (info.optString("visibility") == "public") OutlinedTextField(username, { username = it }, label = { Text("نشانی عمومی (بدون @)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         Button(onClick = { post("update", JSONObject().put("description", description).put("username", if (info.optString("visibility") == "public") username else "")) { toast("ذخیره شد") } }) { Text("ذخیره") }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("اجازه فوروارد و کپی", color = TextWhite, modifier = Modifier.weight(1f))
+                            Switch(!info.optBoolean("no_forward"), { post("update", JSONObject().put("no_forward", !it)) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("امضای پیام (نام نویسنده)", color = TextWhite, modifier = Modifier.weight(1f))
                             Switch(info.optBoolean("sign"), { post("update", JSONObject().put("sign", it)) })
                         }
@@ -1544,8 +1653,8 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                     items(shown, key = { it.optString("handle") }) { m ->
                         val role = m.optString("role")
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            RemoteAvatar(m.optString("avatar_url"), m.optString("display_name"), 40.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Box(Modifier.clickable { profileOf = m.optString("handle") }) { RemoteAvatar(m.optString("avatar_url"), m.optString("display_name"), 40.dp) }
+                            Column(Modifier.weight(1f).clickable { profileOf = m.optString("handle") }.padding(horizontal = 8.dp)) {
                                 Text(m.optString("display_name"), color = TextWhite)
                                 Text("@" + m.optString("handle") + if (role == "owner") " • مالک" else if (role == "admin") " • مدیر" else "", color = GrayText, fontSize = 12.sp)
                             }
@@ -1580,5 +1689,43 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
             },
             confirmButton = { TextButton(onClick = { save(true) }) { Text("ذخیره مدیر") } },
             dismissButton = { TextButton(onClick = { save(false) }) { Text("برکناری") } })
+    }
+}
+
+/** A group or channel in a list: its newest message and how many are unread. */
+@Composable
+private fun RoomRow(room: JSONObject, fallback: String, stat: JSONObject?, open: () -> Unit) {
+    val last = stat?.optString("last").orEmpty()
+    val unread = stat?.optInt("unread") ?: 0
+    Box {
+        ListRow(room.optString("title"), if (last.isBlank()) fallback else previewText(last).replace("\n", " "), room.optString("avatar_url"), open)
+        if (unread > 0) Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
+            Text(unread.toString(), color = Color.White, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Anyone's profile, with a button to message them. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonSheet(token: String, handle: String, onClose: () -> Unit, onMessage: () -> Unit) {
+    var user by remember(handle) { mutableStateOf(JSONObject()) }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(handle) {
+        user = withContext(Dispatchers.IO) {
+            runCatching {
+                apiRequest("/api/users/search?handle=" + URLEncoder.encode(cleanHandle(handle), "UTF-8"), token = token).getJSONObject("user")
+            }.getOrDefault(JSONObject())
+        }
+    }
+    ModalBottomSheet(onClose, containerColor = CardBackground) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            ProfileHeader(user.optString("avatar_url"), user.optString("name"), shownHandle(handle))
+            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                QuickAction(Icons.Default.Send, "پیام دادن", onMessage)
+                QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(AnnotatedString(shownHandle(handle))) }
+            }
+            AboutCard(user.optString("bio"))
+        }
     }
 }
