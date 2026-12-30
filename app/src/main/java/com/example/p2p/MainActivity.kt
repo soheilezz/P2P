@@ -543,7 +543,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { unread == "همه" || it.unread > 0 }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(CardBackground).combinedClickable(onClick = { onOpenChat(c.handle) }, onLongClick = { held = c.handle }).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            var muting by remember { mutableStateOf(false) }
+                            if (muting) RowMenu("chat:" + cleanHandle(c.handle), { muting = false })
                             DropdownMenu(expanded = held == c.handle, onDismissRequest = { held = "" }) {
+                                DropdownMenuItem(text = { Text("بی‌صدا / باصدا") }, onClick = { held = ""; muting = true })
                                 DropdownMenuItem(text = { Text(if (c.handle in pins) "برداشتن سنجاق" else "سنجاق کردن") }, onClick = {
                                     pins = if (c.handle in pins) pins - c.handle else pins + c.handle
                                     context.getSharedPreferences("p2p_pins", 0).edit().putStringSet("chats", pins).apply()
@@ -569,7 +572,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text((if (c.handle in pins) "📌 " else "") + c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
+                                Text((if (isMuted("chat:" + cleanHandle(c.handle))) "🔕 " else "") + (if (c.handle in pins) "📌 " else "") + c.name.ifBlank { shownHandle(c.handle) }, color = TextWhite, fontSize = 16.sp, maxLines = 1)
                                 Text((if (c.isMine) "شما: " else "") + previewText(c.lastMessage), color = GrayText, maxLines = 1, fontSize = 13.sp)
                             }
                             if (c.unread > 0) Box(Modifier.background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
@@ -585,8 +588,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it })
                     LazyColumn { items(groups.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { g ->
                         var remove by remember { mutableStateOf(false) }
-                        RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { remove = true }) { openDetail("group", g) }
+                        RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { menu = true }) { openDetail("group", g) }
                         val owner = g.optString("role") == "owner"
+                        var menu by remember { mutableStateOf(false) }
+                        if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, g.optString("title"), listOf((if (owner) "حذف گروه" else "ترک گروه") to "/api/groups/${g.optInt("id")}/${if (owner) "delete" else "leave"}"),
                             { remove = false }) { groups = groups.filter { it.optInt("id") != g.optInt("id") } }
                     } }
@@ -600,7 +605,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it }, listOf("همه", "عمومی", "خصوصی"), filter) { filter = it }
                     LazyColumn { items(channels.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) && (filter == "همه" || (it.optString("visibility") == "private") == (filter == "خصوصی")) }, key = { it.optInt("id") }) { c ->
                         var remove by remember { mutableStateOf(false) }
-                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { remove = true }) { openDetail("channel", c) }
+                        RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { menu = true }) { openDetail("channel", c) }
+                        var menu by remember { mutableStateOf(false) }
+                        if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, c.optString("title"), listOf("ترک کانال" to "/api/channels/${c.optInt("id")}/leave", "حذف کانال (مالک)" to "/api/channels/${c.optInt("id")}/delete"),
                             { remove = false }) { channels = channels.filter { it.optInt("id") != c.optInt("id") } }
                     } }
@@ -613,7 +620,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     SearchFilter(q, { q = it })
                     LazyColumn { items(telegrams.filter { (it.optString("title") + it.optString("channel_username")).contains(q.trim(), true) }, key = { it.optInt("id") }) { t ->
                         var remove by remember { mutableStateOf(false) }
-                        ListRow(t.optString("title").ifBlank { shownHandle(t.optString("channel_username")) }, shownHandle(t.optString("channel_username")), t.optString("avatar_url"), { remove = true }) { readTelegram(t) }
+                        ListRow(t.optString("title").ifBlank { shownHandle(t.optString("channel_username")) }, shownHandle(t.optString("channel_username")), t.optString("avatar_url"), { menu = true }) { readTelegram(t) }
+                        var menu by remember { mutableStateOf(false) }
+                        if (menu) RowMenu("tg:${t.optString("channel_username")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
                         if (remove) RemoveDialog(token, shownHandle(t.optString("channel_username")), listOf("حذف از فهرست" to "/api/telegram/channels/${t.optInt("id")}/delete"),
                             { remove = false }) { telegrams = telegrams.filter { it.optInt("id") != t.optInt("id") } }
                     } }
@@ -677,6 +686,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         }
         val perms = channelInfo.optJSONArray("perms")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val visitor = !isGroup && channelInfo.has("role") && channelInfo.optString("role").isBlank()
+        Box(Modifier.size(0.dp)) { if (activeId > 0) ProtectToggle("kind=$activeKind&id=$activeId", true) }
         if (infoOpen && isGroup) GroupSettings(activeId, { infoOpen = false }) { bytes, mime -> mediaPattern.find(upload(token, bytes, "group.jpg", mime))!!.groupValues[1] }
         if (infoOpen && !isGroup) ChannelInfo(token, activeId, channelInfo, perms, onClose = { infoOpen = false },
             onChanged = { infoVersion++ },
@@ -733,7 +743,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
                     }
                 } else if (!isGroup) {
-                    Text("فقط صاحب کانال می‌تواند پست منتشر کند.", color = GrayText,
+                    if (!visitor) MuteBar("channel:$activeId") else Text("", color = GrayText,
                         modifier = Modifier.fillMaxWidth().background(CardBackground).padding(14.dp))
                 }
             }
@@ -759,7 +769,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     }
                 }
             }
-            LazyColumn(Modifier.fillMaxSize().padding(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
                 items(activeTelegramPosts) { post ->
                     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = CardBackground)) {
                         Column(Modifier.padding(14.dp)) {
@@ -792,6 +802,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     Text("پستی دریافت نشد؛ ممکن است کانال خصوصی باشد یا تلگرام دسترسی را محدود کرده باشد.", color = GrayText)
                 }
             }
+            MuteBar("tg:$activeTelegramName")
         }
     }
 }
@@ -1034,6 +1045,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "بازگشت", tint = Accent) }
             Box(Modifier.size(42.dp).clip(CircleShape).clickable { showProfile = true }) { RemoteAvatar(peer.optString("avatar_url"), peer.optString("name", otherHandle), 42.dp) }
             Spacer(Modifier.width(10.dp))
+            if (!saved) ProtectToggle("with=" + cleanHandle(otherHandle), true)
             Column(Modifier.weight(1f).clickable { showProfile = true }) {
                 Text(if (saved) "پیام‌های ذخیره‌شده" else peer.optString("name").ifBlank { shownHandle(otherHandle) }, color = TextWhite, fontSize = 17.sp)
                 val online = peer.optBoolean("online")
@@ -1106,8 +1118,14 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             Text((if (editing != null) "ویرایش: " else "پاسخ به: ") + previewText(context.body), color = Accent, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             TextButton(onClick = { if (editing != null) input = ""; editing = null; replyTo = null }) { Text("✕", color = GrayText) }
         }
-        if (peer.optBoolean("blocked")) Text("امکان ارسال پیام در این گفتگو وجود ندارد", color = GrayText,
-            modifier = Modifier.fillMaxWidth().background(CardBackground).padding(18.dp))
+        if (peer.optBoolean("blocked")) Column(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val unblocker = rememberCoroutineScope()
+            if (peer.optBoolean("blocked_by_me")) Button(onClick = { unblocker.launch {
+                runCatching { withContext(Dispatchers.IO) { apiRequest("/api/block", "POST", token, JSONObject().put("handle", cleanHandle(otherHandle)).put("block", false)) } }
+                    .onSuccess { peer = JSONObject(peer.toString()).put("blocked", false) }
+            } }) { Text("رفع مسدودیت") }
+            Text("امکان ارسال پیام در این گفتگو وجود ندارد", color = GrayText)
+        }
         else Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AttachButtons(token, input, { input = it }, "پیام…", onText = {
                 val text = input.trim()
@@ -1687,6 +1705,10 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                         if (info.optString("visibility") == "public") OutlinedTextField(username, { username = it }, label = { Text("نشانی عمومی (بدون @)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         Button(onClick = { post("update", JSONObject().put("description", description).put("username", if (info.optString("visibility") == "public") username else "")) { toast("ذخیره شد") } }) { Text("ذخیره") }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("جلوگیری از اسکرین‌شات", color = TextWhite, modifier = Modifier.weight(1f))
+                            ProtectToggle("kind=channel&id=$id", false)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("اجازه فوروارد و کپی", color = TextWhite, modifier = Modifier.weight(1f))
                             Switch(!info.optBoolean("no_forward"), { post("update", JSONObject().put("no_forward", !it)) })
                         }
@@ -1760,7 +1782,7 @@ private fun RoomRow(room: JSONObject, fallback: String, stat: JSONObject?, menu:
     val last = stat?.optString("last").orEmpty()
     val unread = stat?.optInt("unread") ?: 0
     Box {
-        ListRow(room.optString("title"), if (last.isBlank()) fallback else previewText(last).replace("\n", " "), room.optString("avatar_url"), menu, open)
+        ListRow((if (isMuted((if (room.has("visibility")) "channel:" else "group:") + room.optInt("id"))) "🔕 " else "") + room.optString("title"), if (last.isBlank()) fallback else previewText(last).replace("\n", " "), room.optString("avatar_url"), menu, open)
         if (unread > 0) Box(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp).background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
             Text(unread.toString(), color = Color.White, fontSize = 12.sp)
         }
