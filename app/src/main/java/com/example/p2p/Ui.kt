@@ -1,0 +1,154 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+package com.example.p2p
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.*
+import kotlin.math.*
+
+private val Purple = Color(0xFF8B5CF6)
+private val Soft = Color(0xFFA78BFA)
+private val Panel = Color(0xFF12102B)
+private val Chip = Color(0xFF1A1638)
+private val Night = Color(0xFF07071A)
+
+private val tabs = listOf("چت‌ها" to Icons.Default.Forum, "گروه‌ها" to Icons.Default.Groups,
+    "کانال‌ها" to Icons.Default.Campaign, "تلگرام" to Icons.Default.Send, "پروفایل" to Icons.Default.Person)
+
+@Composable
+fun Logo() = Row(verticalAlignment = Alignment.CenterVertically) {
+    Canvas(Modifier.size(52.dp, 36.dp)) {
+        val u = size.width / 54
+        for ((x, y) in listOf(2f to 4f, 37f to 8f)) drawRoundRect(Purple, Offset(x * u, y * u),
+            androidx.compose.ui.geometry.Size(15 * u, 28 * u), androidx.compose.ui.geometry.CornerRadius(4 * u), style = Stroke(2.5f * u))
+        drawPath(Path().apply { moveTo(17 * u, 18 * u); cubicTo(26 * u, 6 * u, 28 * u, 34 * u, 37 * u, 22 * u) }, Soft, style = Stroke(2.5f * u))
+    }
+    Spacer(Modifier.width(10.dp))
+    Column { Text("P2P", color = Color.White, fontSize = 26.sp); Text("phone to phone", color = Soft, fontSize = 11.sp) }
+}
+
+@Composable
+fun NotchBar(tab: String, onTab: (String) -> Unit) {
+    var wheel by remember { mutableStateOf(false) }
+    val selected = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0)
+    val position by animateFloatAsState((tabs.lastIndex - selected).toFloat(), tween(350), label = "notch")
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(92.dp)) {
+            val cell = maxWidth / tabs.size
+            Canvas(Modifier.fillMaxSize()) {
+                val x = cell.toPx() * (position + .5f); val top = 24.dp.toPx(); val d = 1.dp.toPx()
+                drawPath(Path().apply {
+                    moveTo(0f, top); lineTo(x - 48 * d, top)
+                    cubicTo(x - 26 * d, top, x - 34 * d, top + 38 * d, x, top + 38 * d)
+                    cubicTo(x + 34 * d, top + 38 * d, x + 26 * d, top, x + 48 * d, top)
+                    lineTo(size.width, top); lineTo(size.width, size.height); lineTo(0f, size.height); close()
+                }, Chip)
+            }
+            tabs.asReversed().forEachIndexed { i, (label, icon) ->
+                Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).clickable { onTab(label) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    if (label == tab) Text(label, color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 22.dp))
+                    else Icon(icon, label, tint = Color(0xFF9D97C4))
+                }
+            }
+            Box(Modifier.offset(x = cell * (position + .5f) - 26.dp).size(52.dp).clip(CircleShape).background(Purple)
+                .combinedClickable(onClick = {}, onLongClick = { wheel = true }), contentAlignment = Alignment.Center) {
+                Icon(tabs[selected].second, tab, tint = Color.White)
+            }
+        }
+    }
+    if (wheel) Wheel(selected, { wheel = false }) { onTab(it); wheel = false }
+}
+
+@Composable
+private fun Wheel(start: Int, close: () -> Unit, pick: (String) -> Unit) {
+    var at by remember { mutableFloatStateOf(start.toFloat()) }
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(Night).clickable { close() }
+                .draggable(rememberDraggableState { at = (at - it / 220f).coerceIn(0f, tabs.lastIndex.toFloat()) },
+                    Orientation.Vertical, onDragStopped = { at = at.roundToInt().toFloat() })) {
+                tabs.forEachIndexed { i, (label, icon) ->
+                    val d = i - at; val on = abs(d) < .5f
+                    Row(Modifier.offset(x = maxWidth - 280.dp + (7 * d * d).dp, y = maxHeight / 2 + (84 * d).dp - 26.dp)
+                        .width(220.dp).graphicsLayerCompat(-d * 5, 1f - min(abs(d) * .2f, .7f)).clickable { pick(label) },
+                        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Color.White, fontSize = if (on) 18.sp else 15.sp)
+                        Spacer(Modifier.width(14.dp))
+                        Box(Modifier.size(66.dp, 50.dp).background(if (on) Purple else Chip, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(icon, label, tint = if (on) Color.White else Soft)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.graphicsLayerCompat(angle: Float, fade: Float) = this.rotate(angle).alpha(fade)
+
+@Composable
+fun AttachSheet(close: () -> Unit, pick: (String) -> Unit) = ModalBottomSheet(close, containerColor = Panel) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 28.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Tile(Icons.Default.Image, "گالری", Purple) { pick("image/*") }
+        Tile(Icons.Default.Videocam, "ویدیو", Color(0xFFD9468F)) { pick("video/*") }
+        Tile(Icons.Default.Description, "فایل", Color(0xFF3B82F6)) { pick("*/*") }
+        Tile(Icons.Default.MusicNote, "موسیقی", Color(0xFFE08A3C)) { pick("audio/*") }
+    }
+}
+
+@Composable
+private fun Tile(icon: ImageVector, label: String, color: Color, click: () -> Unit) =
+    Column(Modifier.clickable(onClick = click), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(58.dp).background(color, CircleShape), contentAlignment = Alignment.Center) { Icon(icon, label, tint = Color.White) }
+        Text(label, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+
+@Composable
+fun RecordingBubble(levels: List<Float>, seconds: Int, cancelling: Boolean) {
+    val above = with(androidx.compose.ui.platform.LocalDensity.current) { 80.dp.roundToPx() }
+    Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, -above)) {
+        Column(Modifier.background(if (cancelling) Color(0xFF2A1022) else Chip, RoundedCornerShape(24.dp)).padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.height(32.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                levels.forEach { Box(Modifier.size(3.dp, (4 + 28 * it).dp).background(Soft, CircleShape)) }
+            }
+            Text(if (cancelling) "رها کنید تا لغو بشه" else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}  •  برای لغو بکشید", color = Color.White, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+fun MessageSheet(
+    close: () -> Unit, reply: (() -> Unit)?, copy: (() -> Unit)?, forward: (() -> Unit)?, edit: (() -> Unit)?,
+    save: @Composable () -> Unit, deleteMine: () -> Unit, deleteAll: (() -> Unit)?,
+) = ModalBottomSheet(close, containerColor = Panel) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            reply?.let { Tile(Icons.Default.Reply, "پاسخ", Chip, it) }
+            copy?.let { Tile(Icons.Default.ContentCopy, "کپی", Chip, it) }
+            forward?.let { Tile(Icons.Default.Forward, "فوروارد", Chip, it) }
+            edit?.let { Tile(Icons.Default.Edit, "ویرایش", Chip, it) }
+        }
+        save()
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        DropdownMenuItem(text = { Text("حذف برای من", color = Color(0xFFFF7B93)) }, onClick = deleteMine)
+        deleteAll?.let { DropdownMenuItem(text = { Text("حذف برای همه", color = Color(0xFFFF7B93)) }, onClick = it) }
+    }
+}
