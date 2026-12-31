@@ -37,7 +37,7 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Toggle("cache", "ذخیره پیام‌ها روی گوشی")
         AppLockSwitch()
-        MoreSettings()
+        MoreSettings(logout)
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
             Text("پاک کردن حافظه موقت ($cache KB)")
         }
