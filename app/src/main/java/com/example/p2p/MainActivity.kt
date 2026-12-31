@@ -72,7 +72,7 @@ import android.graphics.BitmapFactory
 private const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
 private val DarkBackground = Color(0xFF07071A)
 private val CardBackground = Color(0xFF12102B)
-private val Accent = Color(0xFF8B5CF6)
+internal var Accent by mutableStateOf(Color(0xFF8B5CF6))
 private val TextWhite = Color(0xFFF1EEFF)
 private val GrayText = Color(0xFF9D97C4)
 
@@ -166,6 +166,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
+        val ui = getSharedPreferences("ui", 0)
+        Accent = ACCENTS[ui.getInt("accent", 0)].second
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            ui.edit().putString("crash", e.stackTraceToString().take(4000)).commit()
+            previous?.uncaughtException(t, e)
+        }
+        val crash = ui.getString("crash", null)
+        val session = prefs.getString("token", "") ?: ""
+        if (crash != null && session.isNotBlank()) Thread {
+            runCatching { apiRequest("/api/crash", "POST", session, JSONObject().put("text", crash)); ui.edit().remove("crash").apply() }
+        }.start()
         setContent {
             MaterialTheme(typography = vazir(), colorScheme = darkColorScheme(
                 primary = Accent, onPrimary = Color(0xFFFFFFFF),
@@ -614,7 +626,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         var menu by remember { mutableStateOf(false) }
                         RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { menu = true }) { openDetail("group", g) }
                         val owner = g.optString("role") == "owner"
-                        if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
+                        if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "group", g.optInt("id").toString()) }))
                         if (remove) RemoveDialog(token, g.optString("title"), listOf((if (owner) "حذف گروه" else "ترک گروه") to "/api/groups/${g.optInt("id")}/${if (owner) "delete" else "leave"}"),
                             { remove = false }) { groups = groups.filter { it.optInt("id") != g.optInt("id") } }
                     } }
@@ -630,7 +642,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         var remove by remember { mutableStateOf(false) }
                         var menu by remember { mutableStateOf(false) }
                         RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { menu = true }) { openDetail("channel", c) }
-                        if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }))
+                        if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "channel", c.optInt("id").toString()) }))
                         if (remove) RemoveDialog(token, c.optString("title"), listOf("ترک کانال" to "/api/channels/${c.optInt("id")}/leave", "حذف کانال (مالک)" to "/api/channels/${c.optInt("id")}/delete"),
                             { remove = false }) { channels = channels.filter { it.optInt("id") != c.optInt("id") } }
                     } }
@@ -1063,12 +1075,14 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         readId = result.optLong("read_id")
     }
 
+    var typing by remember { mutableStateOf(false) }
     suspend fun load() {
         try {
             val result = withContext(Dispatchers.IO) {
                 apiRequest("/api/messages?with=" + URLEncoder.encode(cleanHandle(otherHandle), "UTF-8"), token = token)
             }
             show(result)
+            typing = result.optBoolean("typing")
             ChatCache.write(host, token, chatKey, result.toString())
             error = ""
         } catch (e: Exception) { error = e.message ?: "خطا در دریافت پیام‌ها" }
@@ -1162,6 +1176,34 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
         }
         PinBar("with=" + cleanHandle(otherHandle))
+        var gallery by remember { mutableStateOf(false) }
+        val host2 = androidx.compose.ui.platform.LocalContext.current
+        Row(Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
+        }
+        if (gallery) {
+            val link = Regex("""https?://\S+""")
+            val found = messages.filter { !it.deleted }.mapNotNull { m ->
+                val media = mediaPattern.find(m.body)
+                if (media != null) media.destructured.let { (id, _, name) -> name to "$SERVER_URL/media/$id" }
+                else link.find(m.body)?.let { it.value to it.value }
+            }.reversed()
+            AlertDialog(onDismissRequest = { gallery = false }, title = { Text("فایل‌ها و لینک‌ها") },
+                text = { LazyColumn { items(found) { (name, url) -> TextButton(onClick = {
+                    runCatching { host2.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                }) { Text(name, maxLines = 1) } } } },
+                confirmButton = { TextButton(onClick = { gallery = false }) { Text("بستن") } })
+        }
+        var lastTyping by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(input) {
+            if (input.isNotBlank() && editing == null && System.currentTimeMillis() - lastTyping > 4000) {
+                lastTyping = System.currentTimeMillis()
+                runCatching { withContext(Dispatchers.IO) { apiRequest("/api/typing", "POST", token, JSONObject().put("to", cleanHandle(otherHandle))) } }
+            }
+        }
+        if (typing) Text("در حال نوشتن…", Modifier.padding(horizontal = 16.dp), color = Accent, fontSize = 12.sp)
         val dayStarts = shown.distinctBy { dayText(it.createdAt) }.map { it.id }.toSet()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()
             .background(WALLS[androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("ui", 0).getInt("wall", 0)].second)
@@ -1612,7 +1654,14 @@ private fun saveMedia(context: android.content.Context, url: String, name: Strin
 @Composable
 private fun SaveItems(body: String, close: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val m = mediaPattern.find(body.replaceFirst(replyPattern, "").replaceFirst(forwardPattern, "")) ?: return
+    val plain = body.replaceFirst(replyPattern, "").replaceFirst(forwardPattern, "")
+    val words = mediaPattern.replace(plain, "").trim()
+    if (words.isNotEmpty()) DropdownMenuItem(text = { Text("ترجمه") }, onClick = {
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://translate.google.com/?sl=auto&tl=fa&text=" + android.net.Uri.encode(words.take(2000))))) }
+        close()
+    })
+    val m = mediaPattern.find(plain) ?: return
     val (id, kind, name) = m.destructured
     val url = "$SERVER_URL/media/$id"
     val mime = when (kind) { "image" -> "image/jpeg"; "video" -> "video/mp4"; "audio" -> "audio/mp4"; else -> "application/octet-stream" }
@@ -1708,7 +1757,7 @@ private fun RoomMessages(
                             Text(name, color = Accent, fontSize = 12.sp)
                             MessageBody(body)
                 ReactionRow(reacted[id] ?: post.optJSONArray("reactions")) { addReaction(id, it) }
-                            Text(clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
+                            Text((if (kind == "channel") "👁 ${post.optInt("views")}  " else "") + clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
                         }
                         if (menuFor == id) MessageSheet({ menuFor = 0L },
                             reply = if (canReply) ({ onReply(quote); menuFor = 0L }) else null,
@@ -2036,4 +2085,13 @@ private fun vazir(): Typography {
     return t.copy(bodyLarge = t.bodyLarge.copy(fontFamily = f), bodyMedium = t.bodyMedium.copy(fontFamily = f), bodySmall = t.bodySmall.copy(fontFamily = f),
         labelLarge = t.labelLarge.copy(fontFamily = f), labelMedium = t.labelMedium.copy(fontFamily = f), labelSmall = t.labelSmall.copy(fontFamily = f),
         titleLarge = t.titleLarge.copy(fontFamily = f), titleMedium = t.titleMedium.copy(fontFamily = f), headlineSmall = t.headlineSmall.copy(fontFamily = f))
+}
+
+private fun report(context: android.content.Context, token: String, kind: String, target: String) {
+    Thread {
+        val ok = runCatching { apiRequest("/api/report", "POST", token, JSONObject().put("kind", kind).put("target", target)) }.isSuccess
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, if (ok) "گزارش ثبت شد" else "گزارش ارسال نشد", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }.start()
 }
