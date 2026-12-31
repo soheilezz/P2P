@@ -37,6 +37,9 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Toggle("cache", "ذخیره پیام‌ها روی گوشی")
         AppLockSwitch()
+        val ui = context.getSharedPreferences("ui", 0)
+        var wall by remember { mutableIntStateOf(ui.getInt("wall", 0)) }
+        TextButton(onClick = { wall = (wall + 1) % WALLS.size; ui.edit().putInt("wall", wall).apply() }) { Text("پس‌زمینه چت: " + WALLS[wall].first) }
         MoreSettings(logout)
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
             Text("پاک کردن حافظه موقت ($cache KB)")
@@ -52,3 +55,5 @@ fun LogoutDialog(close: () -> Unit, logout: () -> Unit) = AlertDialog(onDismissR
     title = { Text("خروج از حساب؟") },
     confirmButton = { Button(onClick = { close(); logout() }) { Text("خروج") } },
     dismissButton = { TextButton(onClick = close) { Text("انصراف") } })
+
+val WALLS = listOf("پیش‌فرض" to Color.Transparent, "آبی" to Color(0xFF0B1D33), "سبز" to Color(0xFF0C241C), "زرشکی" to Color(0xFF2A0E1C))

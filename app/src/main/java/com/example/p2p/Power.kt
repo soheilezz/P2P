@@ -54,7 +54,7 @@ fun SpoilerText(body: String) {
     val pattern = remember { Regex("""\|\|(.+?)\|\|""", RegexOption.DOT_MATCHES_ALL) }
     val hidden = pattern.containsMatchIn(body)
     val text = pattern.replace(body) { if (shown) it.groupValues[1] else "▒".repeat(it.groupValues[1].length.coerceAtMost(40)) }
-    Text(text, color = Color(0xFFF1EEFF), fontSize = 15.sp, modifier = if (hidden) Modifier.clickable { shown = !shown } else Modifier)
+    Text(styled(text), color = Color(0xFFF1EEFF), fontSize = 15.sp, modifier = if (hidden) Modifier.clickable { shown = !shown } else Modifier)
 }
 
 @Composable
@@ -111,4 +111,21 @@ fun AppLock() {
             }
         }
     }
+}
+
+/** **bold**, __italic__ and `code`. */
+private fun styled(text: String) = androidx.compose.ui.text.buildAnnotatedString {
+    var last = 0
+    Regex("""\*\*(.+?)\*\*|__(.+?)__|`(.+?)`""").findAll(text).forEach { m ->
+        append(text.substring(last, m.range.first))
+        val (bold, italic, code) = m.destructured
+        val style = when {
+            bold.isNotEmpty() -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            italic.isNotEmpty() -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = Color(0x33FFFFFF))
+        }
+        pushStyle(style); append(bold + italic + code); pop()
+        last = m.range.last + 1
+    }
+    append(text.substring(last))
 }

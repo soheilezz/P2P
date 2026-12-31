@@ -46,6 +46,15 @@ fun MoreSettings(logout: () -> Unit) {
     NotifySwitch()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var hideReads by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { hideReads = call("/api/privacy").optBoolean("hide_reads") } }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("مخفی کردن تیک دیده‌شدن", Modifier.weight(1f))
+        Switch(hideReads, { value -> scope.launch {
+            try { if (call("/api/privacy", JSONObject().put("hide_reads", value)).optBoolean("ok")) hideReads = value }
+            catch (e: Exception) { toast(context, e.message) }
+        } })
+    }
     val prefs = context.getSharedPreferences("ui", 0)
     var secure by remember { mutableStateOf(prefs.getBoolean("secure", false)) }
     var blocked by remember { mutableStateOf<List<String>?>(null) }

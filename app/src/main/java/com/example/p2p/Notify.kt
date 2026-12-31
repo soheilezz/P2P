@@ -27,7 +27,7 @@ class NotifyService : Service() {
                 while (running) {
                     val token = getSharedPreferences("ui", 0).getString("ntoken", "") ?: ""
                     if (token.isBlank()) { stopSelf(); break }
-                    runCatching {
+                    if (!isQuiet(this@NotifyService)) runCatching {
                         val items = apiRequest("/api/notify", token = token).getJSONArray("items")
                         val edit = seen.edit()
                         for (i in 0 until items.length()) {
@@ -56,6 +56,37 @@ class NotifyService : Service() {
     override fun onDestroy() { running = false }
 }
 
+private fun isQuiet(c: Context): Boolean {
+    val p = c.getSharedPreferences("ui", 0)
+    if (!p.getBoolean("quiet", false)) return false
+    val now = java.time.LocalTime.now().hour
+    val from = p.getInt("quietFrom", 23); val to = p.getInt("quietTo", 7)
+    return if (from <= to) now >= from && now < to else now >= from || now < to
+}
+
+@Composable
+private fun QuietHours() {
+    val p = LocalContext.current.getSharedPreferences("ui", 0)
+    var on by remember { mutableStateOf(p.getBoolean("quiet", false)) }
+    var from by remember { mutableIntStateOf(p.getInt("quietFrom", 23)) }
+    var to by remember { mutableIntStateOf(p.getInt("quietTo", 7)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("ساعت سکوت", Modifier.weight(1f))
+        Switch(on, { on = it; p.edit().putBoolean("quiet", it).apply() })
+    }
+    if (on) Row {
+        TextButton(onClick = { from = (from + 1) % 24; p.edit().putInt("quietFrom", from).apply() }) { Text("از ساعت $from") }
+        TextButton(onClick = { to = (to + 1) % 24; p.edit().putInt("quietTo", to).apply() }) { Text("تا ساعت $to") }
+    }
+}
+
+/** 66: restart message checking after the phone boots. */
+class BootReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) startNotify(context)
+    }
+}
+
 fun startNotify(context: Context) {
     if (context.getSharedPreferences("ui", 0).getBoolean("notify", false))
         runCatching { context.startForegroundService(Intent(context, NotifyService::class.java)) }
@@ -77,4 +108,5 @@ fun NotifySwitch() {
             } else context.stopService(Intent(context, NotifyService::class.java))
         })
     }
+    QuietHours()
 }

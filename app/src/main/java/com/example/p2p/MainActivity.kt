@@ -148,9 +148,14 @@ private val Online = Color(0xFF22D36B)
 
 /** Server times are UTC; shown in the phone's own zone. */
 private fun clockText(iso: String): String = runCatching {
-    java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault())
-        .format(java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm"))
+    jalali(iso, "d MMMM، HH:mm")
 }.getOrDefault("")
+
+private fun jalali(iso: String, pattern: String): String =
+    android.icu.text.SimpleDateFormat(pattern, android.icu.util.ULocale("fa_IR@calendar=persian"))
+        .format(java.util.Date.from(java.time.Instant.parse(iso)))
+
+private fun dayText(iso: String) = runCatching { jalali(iso, "EEEE d MMMM y") }.getOrDefault("")
 
 /** A channel post to open, set by tapping a "forwarded from" line: channel id to post id. */
 private var jumpTo by mutableStateOf<Pair<Int, Long>?>(null)
@@ -162,7 +167,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
+            MaterialTheme(typography = vazir(), colorScheme = darkColorScheme(
                 primary = Accent, onPrimary = Color(0xFFFFFFFF),
                 secondaryContainer = Color(0xFF2A1F5C), onSecondaryContainer = Accent,
                 surfaceContainer = CardBackground, surfaceContainerHigh = CardBackground,
@@ -547,12 +552,21 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             }.getOrDefault(emptyList())
                         }
                     }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { unread == "همه" || it.unread > 0 }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
+                    var archived by remember { mutableStateOf(context.getSharedPreferences("p2p_pins", 0).getStringSet("archived", emptySet())!!.toSet()) }
+                    var showArchived by remember { mutableStateOf(false) }
+                    if (archived.isNotEmpty()) TextButton(onClick = { showArchived = !showArchived }) { Text(if (showArchived) "← همه گفتگوها" else "🗄 بایگانی (${archived.size})", color = Accent) }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { (unread == "همه" || it.unread > 0) && (it.handle in archived) == showArchived }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(CardBackground).combinedClickable(onClick = { onOpenChat(c.handle) }, onLongClick = { held = c.handle }).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             var muting by remember { mutableStateOf(false) }
                             if (muting) RowMenu("chat:" + cleanHandle(c.handle), { muting = false })
                             DropdownMenu(expanded = held == c.handle, onDismissRequest = { held = "" }) {
+                                DropdownMenuItem(text = { Text(if (c.handle in archived) "خروج از بایگانی" else "بایگانی") }, onClick = {
+                                    archived = if (c.handle in archived) archived - c.handle else archived + c.handle
+                                    context.getSharedPreferences("p2p_pins", 0).edit().putStringSet("archived", archived).apply()
+                                    if (archived.isEmpty()) showArchived = false
+                                    held = ""
+                                })
                                 DropdownMenuItem(text = { Text("بی‌صدا / باصدا") }, onClick = { held = ""; muting = true })
                                 DropdownMenuItem(text = { Text(if (c.handle in pins) "برداشتن سنجاق" else "سنجاق کردن") }, onClick = {
                                     pins = if (c.handle in pins) pins - c.handle else pins + c.handle
@@ -779,8 +793,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     }
                 }
             }
+            var find by remember(activeTelegramName) { mutableStateOf("") }
+            SearchFilter(find, { find = it })
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-                items(activeTelegramPosts) { post ->
+                items(activeTelegramPosts.filter { it.optString("text").contains(find, ignoreCase = true) }) { post ->
                     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = CardBackground)) {
                         Column(Modifier.padding(14.dp)) {
                             Text(post.optString("date"), color = GrayText, fontSize = 11.sp)
@@ -804,6 +820,19 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             val copier = LocalClipboardManager.current
                             androidx.compose.foundation.text.selection.SelectionContainer { Text(shown, color = TextWhite, fontSize = 15.sp) }
                             TextButton(onClick = { copier.setText(AnnotatedString(shown)) }) { Text("⧉ کپی متن", color = Accent, fontSize = 12.sp) }
+                            var forwarding by remember { mutableStateOf(false) }
+                            val sender = rememberCoroutineScope()
+                            val host = androidx.compose.ui.platform.LocalContext.current
+                            fun sendTo(to: String) { sender.launch {
+                                val ok = runCatching { withContext(Dispatchers.IO) { apiRequest("/api/messages", "POST", token,
+                                    JSONObject().put("to", to).put("body", (shown + "\n" + post.optString("url")).take(4000))) } }.isSuccess
+                                android.widget.Toast.makeText(host, if (ok) "ارسال شد" else "ارسال نشد", android.widget.Toast.LENGTH_SHORT).show()
+                            } }
+                            Row {
+                                TextButton(onClick = { sendTo(cleanHandle(handle)) }) { Text("🔖 ذخیره", color = Accent, fontSize = 12.sp) }
+                                TextButton(onClick = { forwarding = true }) { Text("↪ فوروارد", color = Accent, fontSize = 12.sp) }
+                            }
+                            if (forwarding) ForwardDialog(token, handle, onClose = { forwarding = false }) { forwarding = false; sendTo(it) }
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = Accent, fontSize = 12.sp)
                         }
                     }
@@ -1131,9 +1160,14 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
         }
         PinBar("with=" + cleanHandle(otherHandle))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = list,
+        val dayStarts = shown.distinctBy { dayText(it.createdAt) }.map { it.id }.toSet()
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()
+            .background(WALLS[androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("ui", 0).getInt("wall", 0)].second)
+            .padding(horizontal = 10.dp), state = list,
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown, key = { it.id }) { msg ->
+                if (msg.id in dayStarts) Text(dayText(msg.createdAt), Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    color = GrayText, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         val reactor = rememberCoroutineScope()
                         val reactContext = androidx.compose.ui.platform.LocalContext.current
                         val addReaction: (String) -> Unit = { emoji -> reactor.launch { react(reactContext, "private", msg.id, emoji); load() }; menuFor = 0L }
@@ -1161,7 +1195,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             reply = if (msg.deleted) null else ({ replyTo = msg; editing = null; menuFor = 0L }),
                             copy = if (msg.deleted) null else ({ clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(msg.body)) msg.body.substringAfter('\n', "") else msg.body)); menuFor = 0L }),
                             forward = if (msg.deleted) null else ({ forwarding = msg; menuFor = 0L }),
-                            edit = if (msg.deleted || !mine || mediaPattern.containsMatchIn(msg.body)) null else ({ editing = msg; replyTo = null; input = msg.body; menuFor = 0L }),
+                            edit = if (msg.deleted || !mine) null else ({ editing = msg; replyTo = null; input = if (mediaPattern.containsMatchIn(msg.body)) msg.body.substringAfter('\n', "") else msg.body; menuFor = 0L }),
                             save = {
                                 if (!msg.deleted) SaveItems(msg.body) { menuFor = 0L }
                                 if (!msg.deleted) TextButton(onClick = { picked = setOf(msg.id); menuFor = 0L }) { Text("☑ انتخاب چند پیام") }
@@ -1185,6 +1219,12 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 }
             }
         }
+        val below by remember(list) { derivedStateOf {
+            val info = list.layoutInfo
+            info.totalItemsCount - 1 - (info.visibleItemsInfo.lastOrNull()?.index ?: 0)
+        } }
+        if (below > 0) FilledTonalButton(onClick = { scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } },
+            modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp)) { Text("↓ $below") }
         if (showProfile) ProfileDialog(token, otherHandle) { showProfile = false }
         confirmClear?.let { both ->
             AlertDialog(onDismissRequest = { confirmClear = null },
@@ -1233,7 +1273,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 val text = input.trim()
                 if (text.isNotBlank() && !sending) {
                     val edit = editing
-                    if (edit != null) call("/api/messages/${edit.id}/edit", JSONObject().put("body", text)) { input = ""; editing = null }
+                    if (edit != null) call("/api/messages/${edit.id}/edit", JSONObject().put("body", mediaPattern.find(edit.body)?.let { it.value + "\n" + text } ?: text)) { input = ""; editing = null }
                     else {
                         deliver(Outgoing(System.currentTimeMillis(), text, replyTo?.id ?: 0L))
                         input = ""
@@ -1958,4 +1998,12 @@ private fun PersonSheet(token: String, handle: String, onClose: () -> Unit, onMe
             AboutCard(user.optString("bio"))
         }
     }
+}
+
+private fun vazir(): Typography {
+    val f = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.vazirmatn))
+    val t = Typography()
+    return t.copy(bodyLarge = t.bodyLarge.copy(fontFamily = f), bodyMedium = t.bodyMedium.copy(fontFamily = f), bodySmall = t.bodySmall.copy(fontFamily = f),
+        labelLarge = t.labelLarge.copy(fontFamily = f), labelMedium = t.labelMedium.copy(fontFamily = f), labelSmall = t.labelSmall.copy(fontFamily = f),
+        titleLarge = t.titleLarge.copy(fontFamily = f), titleMedium = t.titleMedium.copy(fontFamily = f), headlineSmall = t.headlineSmall.copy(fontFamily = f))
 }
