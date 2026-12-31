@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                     sessionToken = token
                     val host = androidx.compose.ui.platform.LocalContext.current
+                    AppLock()
                     LaunchedEffect(Unit) {
                         val ui = host.getSharedPreferences("ui", 0)
                         textScale = ui.getFloat("scale", 1f); secureScreen(host, ui.getBoolean("secure", false))
@@ -1005,20 +1006,30 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
     var confirmClear by remember { mutableStateOf<Boolean?>(null) }
     var forwarding by remember { mutableStateOf<ChatMessage?>(null) }
     val saved = cleanHandle(otherHandle) == cleanHandle(myHandle)
+    val host = androidx.compose.ui.platform.LocalContext.current
+    val chatKey = cleanHandle(otherHandle)
+    var picked by remember { mutableStateOf(setOf<Long>()) }
+    var forwardMany by remember { mutableStateOf(false) }
+    var outgoing by remember { mutableStateOf(listOf<Outgoing>()) }
+
+    fun show(result: JSONObject) {
+        val a = result.optJSONArray("messages") ?: JSONArray()
+        messages = (0 until a.length()).map { i ->
+            val m = a.getJSONObject(i)
+            ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
+                m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"))
+        }
+        peer = result.optJSONObject("peer") ?: JSONObject()
+        readId = result.optLong("read_id")
+    }
 
     suspend fun load() {
         try {
             val result = withContext(Dispatchers.IO) {
                 apiRequest("/api/messages?with=" + URLEncoder.encode(cleanHandle(otherHandle), "UTF-8"), token = token)
             }
-            val a = result.optJSONArray("messages") ?: JSONArray()
-            messages = (0 until a.length()).map { i ->
-                val m = a.getJSONObject(i)
-                ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
-                    m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"))
-            }
-            peer = result.optJSONObject("peer") ?: JSONObject()
-            readId = result.optLong("read_id")
+            show(result)
+            ChatCache.write(host, token, chatKey, result.toString())
             error = ""
         } catch (e: Exception) { error = e.message ?: "خطا در دریافت پیام‌ها" }
     }
@@ -1035,7 +1046,29 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         }
     }
 
-    LaunchedEffect(otherHandle) { while (true) { load(); delay(4000) } }
+    fun deliver(item: Outgoing) {
+        outgoing = outgoing.filter { it.key != item.key } + item.copy(failed = false)
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val reply = apiRequest("/api/messages", "POST", token,
+                        JSONObject().put("to", chatKey).put("body", item.text).put("reply_to", item.replyTo))
+                    if (!reply.optBoolean("ok", true)) error(reply.optString("error"))
+                }
+                load()
+                outgoing = outgoing.filter { it.key != item.key }
+            } catch (e: Exception) {
+                error = e.message ?: "ارسال نشد"
+                outgoing = outgoing.map { if (it.key == item.key) it.copy(failed = true) else it }
+            }
+        }
+    }
+
+    LaunchedEffect(otherHandle) {
+        input = Drafts.read(host, chatKey)
+        ChatCache.read(host, token, chatKey)?.let { runCatching { show(JSONObject(it)) } }
+        while (true) { load(); delay(4000) }
+    }
     LaunchedEffect(messages.lastOrNull()?.id) { if (messages.isNotEmpty() && query.isBlank()) list.scrollToItem(messages.lastIndex) }
 
     val shown = if (query.isBlank()) messages else messages.filter { it.body.contains(query, ignoreCase = true) }
@@ -1064,6 +1097,30 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         if (searching) OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(8.dp), singleLine = true,
             placeholder = { Text("جستجو در پیام‌ها") })
         if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(8.dp))
+        if (picked.isNotEmpty()) Row(Modifier.fillMaxWidth().background(CardBackground), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            fun removeAll(both: Boolean) {
+                val ids = picked
+                picked = emptySet()
+                scope.launch {
+                    ids.forEach { id ->
+                        val mine = messages.any { it.id == id && it.from == cleanHandle(myHandle) }
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                if (both && mine) apiRequest("/api/messages/$id/delete", "POST", token, JSONObject())
+                                else apiRequest("/api/rooms/private/0/messages/$id/delete", "POST", token, JSONObject().put("both", false))
+                            }
+                        }.onFailure { error = it.message ?: "حذف نشد" }
+                    }
+                    load()
+                }
+            }
+            Text(picked.size.toString() + " پیام", color = TextWhite, fontSize = 13.sp)
+            TextButton(onClick = { forwardMany = true }) { Text("فوروارد", color = Accent) }
+            TextButton(onClick = { removeAll(false) }) { Text("حذف برای من", color = Accent) }
+            if (picked.all { id -> messages.any { it.id == id && it.from == cleanHandle(myHandle) } })
+                TextButton(onClick = { removeAll(true) }) { Text("برای همه", color = Color(0xFFFF7B93)) }
+            TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = list,
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown, key = { it.id }) { msg ->
@@ -1073,9 +1130,12 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End) {
                     Box {
                         Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp))
-                            .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
-                            .combinedClickable(onClick = {}, onLongClick = { menuFor = msg.id })
+                            .background(if (msg.id in picked) Color(0xFF7C3AED) else if (mine) Color(0xFF4C2FA8) else CardBackground)
+                            .combinedClickable(
+                                onClick = { if (picked.isNotEmpty()) picked = if (msg.id in picked) picked - msg.id else picked + msg.id },
+                                onLongClick = { if (picked.isEmpty()) menuFor = msg.id })
                             .padding(12.dp)) {
+                            if (msg.id in picked) Text("✓ انتخاب شده", color = TextWhite, fontSize = 11.sp)
                             if (msg.forwardedFrom.isNotBlank()) Text("↪ فوروارد از " + msg.forwardedFrom, color = Accent, fontSize = 12.sp)
                             if (msg.replyBody.isNotBlank()) Text("↩ " + previewText(msg.replyBody), color = GrayText, fontSize = 12.sp, maxLines = 2)
                             if (msg.deleted) Text("پیام حذف شد", color = GrayText, fontSize = 15.sp) else MessageBody(msg.body)
@@ -1088,11 +1148,24 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             copy = if (msg.deleted) null else ({ clipboard.setText(AnnotatedString(if (mediaPattern.containsMatchIn(msg.body)) msg.body.substringAfter('\n', "") else msg.body)); menuFor = 0L }),
                             forward = if (msg.deleted) null else ({ forwarding = msg; menuFor = 0L }),
                             edit = if (msg.deleted || !mine || mediaPattern.containsMatchIn(msg.body)) null else ({ editing = msg; replyTo = null; input = msg.body; menuFor = 0L }),
-                            save = { if (!msg.deleted) SaveItems(msg.body) { menuFor = 0L } },
+                            save = {
+                                if (!msg.deleted) SaveItems(msg.body) { menuFor = 0L }
+                                if (!msg.deleted) TextButton(onClick = { picked = setOf(msg.id); menuFor = 0L }) { Text("☑ انتخاب چند پیام") }
+                            },
                             deleteMine = { menuFor = 0L; call("/api/rooms/private/0/messages/${msg.id}/delete", JSONObject().put("both", false)) },
                             deleteAll = if (msg.deleted || !mine) null else ({ menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) }))
                     }
                 }
+                }
+            }
+            items(outgoing, key = { "out" + it.key }) { item ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF3A2785))
+                        .clickable(enabled = item.failed) { deliver(item) }.padding(12.dp)) {
+                        Text(item.text, color = TextWhite, fontSize = 15.sp)
+                        Text(if (item.failed) "✕ ارسال نشد — برای تلاش دوباره بزنید" else "🕓 در حال ارسال",
+                            color = if (item.failed) Color(0xFFFF7777) else GrayText, fontSize = 10.sp)
+                    }
                 }
             }
         }
@@ -1106,6 +1179,19 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                     call("/api/chats/clear", JSONObject().put("with", cleanHandle(otherHandle)).put("both", both)) { onBack() }
                 }) { Text("بله") } },
                 dismissButton = { TextButton(onClick = { confirmClear = null }) { Text("نه") } })
+        }
+        LaunchedEffect(outgoing.size) { if (outgoing.isNotEmpty()) list.scrollToItem(messages.size + outgoing.lastIndex) }
+        if (forwardMany) ForwardDialog(token, myHandle, onClose = { forwardMany = false }) { to ->
+            val ids = messages.filter { it.id in picked && !it.deleted }.map { it.id }
+            forwardMany = false
+            picked = emptySet()
+            scope.launch {
+                ids.forEach { id ->
+                    runCatching { withContext(Dispatchers.IO) { apiRequest("/api/messages", "POST", token, JSONObject().put("to", to).put("forward_id", id)) } }
+                        .onFailure { error = it.message ?: "فوروارد نشد" }
+                }
+                load()
+            }
         }
         forwarding?.let { msg ->
             ForwardDialog(token, myHandle, onClose = { forwarding = null }) { to ->
@@ -1127,12 +1213,17 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             Text("امکان ارسال پیام در این گفتگو وجود ندارد", color = GrayText)
         }
         else Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AttachButtons(token, input, { input = it }, "پیام…", onText = {
+            AttachButtons(token, input, { input = it; if (editing == null) Drafts.write(host, chatKey, it) }, "پیام…", onText = {
                 val text = input.trim()
                 if (text.isNotBlank() && !sending) {
                     val edit = editing
                     if (edit != null) call("/api/messages/${edit.id}/edit", JSONObject().put("body", text)) { input = ""; editing = null }
-                    else call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", text).put("reply_to", replyTo?.id ?: 0)) { input = ""; replyTo = null }
+                    else {
+                        deliver(Outgoing(System.currentTimeMillis(), text, replyTo?.id ?: 0L))
+                        input = ""
+                        replyTo = null
+                        Drafts.write(host, chatKey, "")
+                    }
                 }
             }) { marker -> call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", marker).put("reply_to", replyTo?.id ?: 0)) { replyTo = null } }
         }
@@ -1578,7 +1669,7 @@ private fun MessageBody(raw: String) {
     }
     val body = unquoted.replaceFirst(forwardPattern, "")
     val m = mediaPattern.find(body)
-    if (m == null) { Text(body, color = TextWhite, fontSize = 15.sp); return }
+    if (m == null) { SpoilerText(body); return }
     val (id, kind, name) = m.destructured
     val url = "$SERVER_URL/media/$id"
     Column {
