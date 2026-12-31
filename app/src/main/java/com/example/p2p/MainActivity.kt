@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl,
                     androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale * textScale)) {
+                Box(Modifier.fillMaxSize().background(DarkBackground).safeDrawingPadding()) {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                     sessionToken = token
                     val app = androidx.compose.ui.platform.LocalContext.current
@@ -213,6 +214,7 @@ class MainActivity : ComponentActivity() {
                 if (jumpTo != null) LaunchedEffect(jumpTo) { selectedChat = "" }
                 profileOf?.let { person ->
                     PersonSheet(token, person, onClose = { profileOf = null }) { profileOf = null; selectedChat = cleanHandle(person) }
+                }
                 }
                 }
             }
@@ -1404,6 +1406,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
 
     var startedAt by remember { mutableLongStateOf(0L) }
     var cancelling by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
     fun startRecording() {
         runCatching {
             @Suppress("DEPRECATION")
@@ -1425,10 +1428,21 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
         val ok = runCatching { running.stop() }.isSuccess
         running.release()
         val long = System.currentTimeMillis() - startedAt > 700
-        if (keep && ok && long) send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") }
+        if (keep && ok && long) preview = true
         else toast(if (!keep) "لغو شد" else "برای ضبط، دکمه را نگه دارید")
     }
     DisposableEffect(Unit) { onDispose { recorder?.release() } }
+    if (preview) {
+        val player = remember { android.media.MediaPlayer() }
+        DisposableEffect(Unit) { onDispose { player.release() } }
+        AlertDialog(onDismissRequest = { preview = false }, title = { Text("پیام صوتی") },
+            text = { TextButton(onClick = { runCatching {
+                if (player.isPlaying) player.stop()
+                player.reset(); player.setDataSource(voice.absolutePath); player.prepare(); player.start()
+            } }) { Text("▶ شنیدن") } },
+            confirmButton = { TextButton(onClick = { preview = false; send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") } }) { Text("ارسال") } },
+            dismissButton = { TextButton(onClick = { preview = false }) { Text("حذف") } })
+    }
 
     OutlinedTextField(value, onValue, placeholder = { Text(hint) }, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f), maxLines = 4,
         trailingIcon = {
@@ -1631,6 +1645,22 @@ private fun RoomMessages(
     val list = rememberLazyListState()
     var menuFor by remember { mutableLongStateOf(0L) }
     var forwarding by remember { mutableStateOf<String?>(null) }
+    var editPost by remember { mutableStateOf<JSONObject?>(null) }
+    editPost?.let { p ->
+        val old = p.optString("body")
+        val media = mediaPattern.find(old)?.value
+        var text by remember(p) { mutableStateOf(if (media != null) old.substringAfter('\n', "") else old) }
+        AlertDialog(onDismissRequest = { editPost = null }, title = { Text("ویرایش") },
+            text = { OutlinedTextField(text, { text = it.take(3500) }) },
+            confirmButton = { TextButton(onClick = {
+                val body = if (media == null) text else if (text.isBlank()) media else media + "\n" + text
+                if (body.isNotBlank()) scope.launch {
+                    val ok = runCatching { withContext(Dispatchers.IO) { apiRequest("/api/rooms/$kind/$roomId/messages/${p.optLong("id")}/edit", "POST", token, JSONObject().put("body", body)) } }.isSuccess
+                    if (ok) editPost = null else android.widget.Toast.makeText(context, "ویرایش نشد", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("ذخیره") } },
+            dismissButton = { TextButton(onClick = { editPost = null }) { Text("انصراف") } })
+    }
     LaunchedEffect(posts.lastOrNull()?.optLong("id"), target) {
         if (posts.isEmpty()) return@LaunchedEffect
         val wanted = posts.indexOfFirst { it.optLong("id") == target }
@@ -1687,7 +1717,7 @@ private fun RoomMessages(
                                 val plain = body.replaceFirst(replyPattern, "")
                                 forwarding = if (forwardPattern.containsMatchIn(plain)) plain else "[[fwd:" + roomName.replace("]", " ").replace("~", " ") + (if (kind == "channel") "~$roomId~$id" else "") + "]]\n" + plain
                                 menuFor = 0L }),
-                            edit = null, save = { SaveItems(body) { menuFor = 0L } },
+                            edit = if (mine || (kind == "channel" && canManage)) ({ editPost = post; menuFor = 0L }) else null, save = { SaveItems(body) { menuFor = 0L } },
                             deleteMine = { menuFor = 0L; delete(id, false) },
                             deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null,
                             react = { addReaction(id, it); menuFor = 0L },
