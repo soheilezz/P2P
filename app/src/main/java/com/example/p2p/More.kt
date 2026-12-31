@@ -41,7 +41,8 @@ private fun toast(context: android.content.Context, text: String?) =
     android.widget.Toast.makeText(context, text ?: "انجام نشد", android.widget.Toast.LENGTH_SHORT).show()
 
 @Composable
-fun MoreSettings() {
+fun MoreSettings(logout: () -> Unit) {
+    var removing by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = context.getSharedPreferences("ui", 0)
@@ -70,6 +71,19 @@ fun MoreSettings() {
     }
     TextButton(onClick = { password = true }) { Text("تغییر رمز عبور") }
     TextButton(onClick = { run { call("/api/logout-others", JSONObject()); toast(context, "دستگاه‌های دیگر خارج شدند") } }) { Text("خروج از دستگاه‌های دیگر") }
+    TextButton(onClick = { removing = true }) { Text("حذف حساب", color = Color(0xFFFF7B93)) }
+    if (removing) {
+        var confirm by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { removing = false }, title = { Text("حذف همیشگی حساب؟") },
+            text = { Column {
+                Text("نام، عکس و شناسه پاک می‌شوند و دیگر نمی‌توانید وارد شوید. پیام‌های فرستاده‌شده باقی می‌مانند.")
+                OutlinedTextField(confirm, { confirm = it }, label = { Text("رمز عبور") }, visualTransformation = PasswordVisualTransformation())
+            } },
+            confirmButton = { Button(enabled = confirm.isNotEmpty(), onClick = { run {
+                call("/api/delete-account", JSONObject().put("password", confirm)); removing = false; logout()
+            } }) { Text("حذف") } },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text("انصراف") } })
+    }
     if (password) {
         var old by remember { mutableStateOf("") }
         var new by remember { mutableStateOf("") }
