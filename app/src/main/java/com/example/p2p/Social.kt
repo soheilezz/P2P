@@ -110,3 +110,50 @@ fun GroupModeration(id: Int, rules: JSONObject?) {
             TextButton({ val handle = muting; muting = ""; run { api("/api/groups/$id/mute", JSONObject().put("handle", handle).put("minutes", minutes)); say(context, "انجام شد") } }) { Text(label) }
         } } }, confirmButton = {})
 }
+
+/** Shows the reason instead of the composer while this member may not write. */
+@Composable
+fun GroupGate(groupId: Int, content: @Composable () -> Unit) {
+    var reason by remember(groupId) { mutableStateOf("") }
+    LaunchedEffect(groupId) {
+        while (groupId > 0) {
+            runCatching { api("/api/groups/$groupId/status") }.onSuccess { reason = it.optString("reason") }
+            delay(8000)
+        }
+    }
+    if (reason.isBlank()) content()
+    else Text("🔇 $reason", color = Color(0xFFFF9BAE), modifier = Modifier.fillMaxWidth().background(Color(0xFF12102B)).padding(18.dp))
+}
+
+private var pinVersion by mutableIntStateOf(0)
+
+private fun pinBody(query: String) = JSONObject().also { body ->
+    query.split("&").forEach { body.put(it.substringBefore("="), it.substringAfter("=")) }
+}
+
+fun pin(context: android.content.Context, scope: CoroutineScope, query: String, id: Long) {
+    scope.launch {
+        try { api("/api/pin", pinBody(query).put("message", id)); pinVersion++; say(context, if (id > 0) "سنجاق شد" else "برداشته شد") }
+        catch (e: Exception) { say(context, e.message) }
+    }
+}
+
+@Composable
+fun PinBar(query: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember(query) { mutableStateOf("") }
+    var can by remember(query) { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(query, pinVersion) {
+        runCatching { api("/api/pin?$query") }.onSuccess { text = it.optString("text"); can = it.optBoolean("can") }
+    }
+    if (text.isBlank()) return
+    val shown = text.replace(Regex("^\\[\\[(re|fwd):[^\\]]*\\]\\]\\n?"), "").replace(Regex("\\[\\[media:[^\\]]*\\]\\]"), "📎 فایل")
+    Row(Modifier.fillMaxWidth().background(Color(0xFF1A1638)).clickable { open = true }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("📌 $shown", color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        if (can) TextButton({ pin(context, scope, query, 0) }) { Text("✕") }
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("پیام سنجاق‌شده") }, text = { Text(shown) },
+        confirmButton = { TextButton({ open = false }) { Text("بستن") } })
+}

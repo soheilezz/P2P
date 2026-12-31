@@ -43,6 +43,7 @@ private fun toast(context: android.content.Context, text: String?) =
 @Composable
 fun MoreSettings(logout: () -> Unit) {
     var removing by remember { mutableStateOf(false) }
+    NotifySwitch()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = context.getSharedPreferences("ui", 0)

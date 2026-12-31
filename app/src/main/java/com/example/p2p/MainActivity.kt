@@ -178,6 +178,11 @@ class MainActivity : ComponentActivity() {
                     androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale * textScale)) {
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                     sessionToken = token
+                    val app = androidx.compose.ui.platform.LocalContext.current
+                    LaunchedEffect(token) {
+                        app.getSharedPreferences("ui", 0).edit().putString("ntoken", token).apply()
+                        if (token.isNotBlank()) startNotify(app)
+                    }
                     val host = androidx.compose.ui.platform.LocalContext.current
                     AppLock()
                     LaunchedEffect(Unit) {
@@ -721,6 +726,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 MemberManagementPanel(kind = activeKind, itemId = activeId, token = token, myHandle = handle)
             } else {
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
+                PinBar("kind=$activeKind&id=$activeId")
                 RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
                     roomName = activeTitle, target = target,
@@ -741,8 +747,10 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     }.start()
                 }, modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text("عضو شدن در کانال") }
                 if (isGroup || "post" in perms) {
+                    GroupGate(if (isGroup) activeId else 0) {
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
+                    }
                     }
                 } else if (!isGroup) {
                     if (!visitor) MuteBar("channel:$activeId") else Text("", color = GrayText,
@@ -1122,6 +1130,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 TextButton(onClick = { removeAll(true) }) { Text("برای همه", color = Color(0xFFFF7B93)) }
             TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
         }
+        PinBar("with=" + cleanHandle(otherHandle))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = list,
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown, key = { it.id }) { msg ->
@@ -1159,7 +1168,8 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             },
                             deleteMine = { menuFor = 0L; call("/api/rooms/private/0/messages/${msg.id}/delete", JSONObject().put("both", false)) },
                             deleteAll = if (msg.deleted || !mine) null else ({ menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) }),
-                            react = if (msg.deleted) null else addReaction)
+                            react = if (msg.deleted) null else addReaction,
+                            pinIt = if (msg.deleted) null else ({ pin(reactContext, reactor, "with=" + cleanHandle(otherHandle), msg.id); menuFor = 0L }))
                     }
                 }
                 }
@@ -1241,6 +1251,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
 private val mediaPattern = Regex("""^\[\[media:([a-f0-9-]{36})\|(image|video|audio|file)\|([^\]|]*)\]\]""")
 
 private val forwardPattern = Regex("""^\[\[fwd:([^\]]*)\]\]\n?""")
+private var quoteJump by mutableStateOf("")
 private val replyPattern = Regex("""^\[\[re:([^\]]*)\]\]\n?""")
 
 private fun previewText(raw: String): String {
@@ -1313,6 +1324,25 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
             levels = (levels + kotlin.math.sqrt(level)).takeLast(30)
             delay(100); seconds = ++ticks / 10
         }
+    }
+    var album by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    val photos = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { album = it.take(10) }
+    if (album.isNotEmpty()) {
+        val latestSend by rememberUpdatedState(onSend)
+        AlertDialog(onDismissRequest = { album = emptyList() }, title = { Text("ارسال ${album.size} عکس؟") },
+            confirmButton = { Button(onClick = {
+                val list = album; album = emptyList(); busy = true
+                scope.launch {
+                    for (uri in list) try {
+                        val bytes = withContext(Dispatchers.IO) { shrink(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }
+                        latestSend(upload(token, bytes, "photo.jpg", "image/jpeg"))
+                        delay(400)
+                    } catch (e: Exception) { toast(e.message ?: "ارسال ناموفق بود") }
+                    busy = false
+                }
+            }) { Text("ارسال") } },
+            dismissButton = { TextButton(onClick = { album = emptyList() }) { Text("انصراف") } })
     }
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent(),
@@ -1393,7 +1423,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
             Icon(if (cancelling) Icons.Default.Delete else Icons.Default.Mic, "ضبط صدا", tint = Color.White)
         }
     }
-    if (sheet) AttachSheet({ sheet = false }) { sheet = false; picker.launch(it) }
+    if (sheet) AttachSheet({ sheet = false }) { sheet = false; if (it == "image/*") photos.launch(it) else picker.launch(it) }
     pending?.let { file ->
         @OptIn(ExperimentalMaterial3Api::class)
         ModalBottomSheet({ pending = null; caption = "" }) {
@@ -1574,6 +1604,15 @@ private fun RoomMessages(
     fun addReaction(id: Long, emoji: String) {
         scope.launch { react(context, kind, id, emoji)?.let { reacted = reacted + (id to it) } }
     }
+    LaunchedEffect(quoteJump) {
+        if (quoteJump.isBlank()) return@LaunchedEffect
+        val index = posts.indexOfLast {
+            val author = it.optString("display_name").ifBlank { it.optString("handle") }.ifBlank { "کاربر" }
+            (author + ": " + previewText(it.optString("body"))).replace("]", " ").replace("\n", " ").take(80) == quoteJump
+        }
+        if (index >= 0) list.animateScrollToItem(index) else toast("پیام اصلی پیدا نشد")
+        quoteJump = ""
+    }
     fun delete(id: Long, both: Boolean) {
         scope.launch {
             try {
@@ -1588,7 +1627,7 @@ private fun RoomMessages(
             val body = post.optString("body")
             val mine = cleanHandle(post.optString("handle")) == cleanHandle(myHandle)
             val name = post.optString("display_name").ifBlank { post.optString("handle") }.ifBlank { "کاربر" }
-            val quote = previewText(body).take(60).replace("]", " ").replace("\n", " ")
+            val quote = (name + ": " + previewText(body)).replace("]", " ").replace("\n", " ").take(80)
             SwipeToReply(onReply = { if (canReply) onReply(quote) }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.Bottom) {
                     if (mine) { Box(Modifier.clickable { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) }; Spacer(Modifier.width(6.dp)) }
@@ -1611,7 +1650,8 @@ private fun RoomMessages(
                             edit = null, save = { SaveItems(body) { menuFor = 0L } },
                             deleteMine = { menuFor = 0L; delete(id, false) },
                             deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null,
-                            react = { addReaction(id, it); menuFor = 0L })
+                            react = { addReaction(id, it); menuFor = 0L },
+                            pinIt = if (canManage) ({ pin(context, scope, "kind=$kind&id=$roomId", id); menuFor = 0L }) else null)
                     }
                     if (!mine) { Spacer(Modifier.width(6.dp)); Box(Modifier.clickable(enabled = post.optString("handle").isNotBlank()) { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) } }
                 }
@@ -1670,7 +1710,9 @@ private fun FileAction(label: String, url: String, name: String, mime: String, o
 @Composable
 private fun MessageBody(raw: String) {
     val quoted = replyPattern.find(raw)
-    if (quoted != null) Text("↩ " + quoted.groupValues[1], color = GrayText, fontSize = 12.sp, maxLines = 2)
+    if (quoted != null) Text("↩ " + quoted.groupValues[1], color = TextWhite, fontSize = 12.sp, maxLines = 2,
+        modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF))
+            .clickable { quoteJump = quoted.groupValues[1] }.padding(horizontal = 8.dp, vertical = 4.dp))
     val unquoted = raw.replaceFirst(replyPattern, "")
     val forwarded = forwardPattern.find(unquoted)
     if (forwarded != null) {

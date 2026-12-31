@@ -154,6 +154,7 @@ fun MessageSheet(
     close: () -> Unit, reply: (() -> Unit)?, copy: (() -> Unit)?, forward: (() -> Unit)?, edit: (() -> Unit)?,
     save: @Composable () -> Unit, deleteMine: () -> Unit, deleteAll: (() -> Unit)?,
     react: ((String) -> Unit)? = null,
+    pinIt: (() -> Unit)? = null,
 ) = ModalBottomSheet(close, containerColor = Panel) {
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
         react?.let { send -> Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -166,6 +167,7 @@ fun MessageSheet(
             edit?.let { Tile(Icons.Default.Edit, "ویرایش", Chip, it) }
         }
         save()
+        pinIt?.let { DropdownMenuItem(text = { Text("📌 سنجاق کردن") }, onClick = it) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         DropdownMenuItem(text = { Text("حذف برای من", color = Color(0xFFFF7B93)) }, onClick = deleteMine)
         deleteAll?.let { DropdownMenuItem(text = { Text("حذف برای همه", color = Color(0xFFFF7B93)) }, onClick = it) }
