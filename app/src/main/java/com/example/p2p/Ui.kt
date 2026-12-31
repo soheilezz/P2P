@@ -153,8 +153,12 @@ fun RecordingBubble(levels: List<Float>, seconds: Int, cancelling: Boolean) {
 fun MessageSheet(
     close: () -> Unit, reply: (() -> Unit)?, copy: (() -> Unit)?, forward: (() -> Unit)?, edit: (() -> Unit)?,
     save: @Composable () -> Unit, deleteMine: () -> Unit, deleteAll: (() -> Unit)?,
+    react: ((String) -> Unit)? = null,
 ) = ModalBottomSheet(close, containerColor = Panel) {
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
+        react?.let { send -> Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            EMOJIS.forEach { emoji -> Text(emoji, fontSize = 28.sp, modifier = Modifier.clickable { send(emoji) }.padding(4.dp)) }
+        } }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             reply?.let { Tile(Icons.Default.Reply, "پاسخ", Chip, it) }
             copy?.let { Tile(Icons.Default.ContentCopy, "کپی", Chip, it) }

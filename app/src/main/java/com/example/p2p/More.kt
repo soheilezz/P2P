@@ -112,8 +112,15 @@ fun GroupSettings(id: Int, close: () -> Unit, photo: suspend (ByteArray, String)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) run {
             val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
-            val media = photo(bytes, context.contentResolver.getType(uri) ?: "image/jpeg")
-            call("/api/groups/$id/update", JSONObject().put("photo", media)); load()
+            val small = withContext(Dispatchers.Default) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 512) }
+                val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: error("این فایل عکس نیست")
+                java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            }
+            val media = photo(small, "image/jpeg")
+            call("/api/groups/$id/update", JSONObject().put("photo", media)); load(); toast(context, "عکس گروه عوض شد")
         }
     }
     ModalBottomSheet(close, containerColor = Color(0xFF12102B)) {
@@ -134,6 +141,7 @@ fun GroupSettings(id: Int, close: () -> Unit, photo: suspend (ByteArray, String)
                     Text("لینک دعوت", fontSize = 13.sp)
                     TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(link)); toast(context, "لینک کپی شد") }) { Text("\u2066$link\u2069  ⧉") }
                     TextButton(onClick = { run { call("/api/groups/$id/update", JSONObject().put("reset_link", true)); load() } }) { Text("ساخت لینک جدید (قبلی باطل می‌شود)") }
+                    GroupModeration(id, data.optJSONObject("rules"))
                 } else AboutCard(data.optString("description"))
             }
         }

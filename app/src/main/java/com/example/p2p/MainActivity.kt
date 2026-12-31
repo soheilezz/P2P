@@ -141,7 +141,8 @@ fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
 data class Conversation(val handle: String, val name: String, val lastMessage: String, val isMine: Boolean,
     val unread: Int = 0, val online: Boolean = false, val avatar: String = "")
 data class ChatMessage(val id: Long, val from: String, val body: String, val createdAt: String,
-    val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "", val forwardedFrom: String = "")
+    val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "", val forwardedFrom: String = "",
+    val reactions: String = "[]")
 
 private val Online = Color(0xFF22D36B)
 
@@ -688,14 +689,14 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         val perms = channelInfo.optJSONArray("perms")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val visitor = !isGroup && channelInfo.has("role") && channelInfo.optString("role").isBlank()
         Box(Modifier.size(0.dp)) { if (activeId > 0) ProtectToggle("kind=$activeKind&id=$activeId", true) }
-        if (infoOpen && isGroup) GroupSettings(activeId, { infoOpen = false }) { bytes, mime -> mediaPattern.find(upload(token, bytes, "group.jpg", mime))!!.groupValues[1] }
+        if (infoOpen && isGroup) GroupSettings(activeId, { infoOpen = false; refresh() }) { bytes, mime -> mediaPattern.find(upload(token, bytes, "group.jpg", mime))!!.groupValues[1] }
         if (infoOpen && !isGroup) ChannelInfo(token, activeId, channelInfo, perms, onClose = { infoOpen = false },
             onChanged = { infoVersion++ },
             onLeft = { infoOpen = false; dialog = ""; channels = channels.filter { it.optInt("id") != activeId } })
         Column(Modifier.fillMaxSize().background(DarkBackground)) {
             Row(Modifier.fillMaxWidth().background(CardBackground).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { dialog = ""; showMembers = false }) { Text("‹", color = Accent, fontSize = 28.sp) }
-                Box(Modifier.clickable { infoOpen = true }) { RemoteAvatar(channelInfo.optString("avatar_url"), activeTitle, 42.dp) }; Spacer(Modifier.width(8.dp))
+                Box(Modifier.clickable { infoOpen = true }) { RemoteAvatar(if (isGroup) groups.firstOrNull { it.optInt("id") == activeId }?.optString("avatar_url") ?: "" else channelInfo.optString("avatar_url"), activeTitle, 42.dp) }; Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f).clickable { infoOpen = true }) {
                     Text(activeTitle, color = TextWhite, fontSize = 19.sp)
                     Text(if (isGroup) "گفتگوی گروهی" else "کانال", color = GrayText, fontSize = 12.sp)
@@ -1017,7 +1018,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         messages = (0 until a.length()).map { i ->
             val m = a.getJSONObject(i)
             ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
-                m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"))
+                m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"), m.optJSONArray("reactions")?.toString() ?: "[]")
         }
         peer = result.optJSONObject("peer") ?: JSONObject()
         readId = result.optLong("read_id")
@@ -1124,6 +1125,9 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp), state = list,
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown, key = { it.id }) { msg ->
+                        val reactor = rememberCoroutineScope()
+                        val reactContext = androidx.compose.ui.platform.LocalContext.current
+                        val addReaction: (String) -> Unit = { emoji -> reactor.launch { react(reactContext, "private", msg.id, emoji); load() }; menuFor = 0L }
                 val mine = msg.from == cleanHandle(myHandle)
                 // In a right-to-left layout Start is the right-hand side.
                 SwipeToReply(onReply = { if (!msg.deleted) { replyTo = msg; editing = null } }) {
@@ -1139,6 +1143,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                             if (msg.forwardedFrom.isNotBlank()) Text("↪ فوروارد از " + msg.forwardedFrom, color = Accent, fontSize = 12.sp)
                             if (msg.replyBody.isNotBlank()) Text("↩ " + previewText(msg.replyBody), color = GrayText, fontSize = 12.sp, maxLines = 2)
                             if (msg.deleted) Text("پیام حذف شد", color = GrayText, fontSize = 15.sp) else MessageBody(msg.body)
+                        ReactionRow(JSONArray(msg.reactions), addReaction)
                             val ticks = if (!mine) "" else if (msg.id <= readId) "  ✓✓" else "  ✓"
                             Text((if (msg.edited && !msg.deleted) "ویرایش شده • " else "") + clockText(msg.createdAt) + ticks,
                                 color = GrayText, fontSize = 10.sp)
@@ -1153,7 +1158,8 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                                 if (!msg.deleted) TextButton(onClick = { picked = setOf(msg.id); menuFor = 0L }) { Text("☑ انتخاب چند پیام") }
                             },
                             deleteMine = { menuFor = 0L; call("/api/rooms/private/0/messages/${msg.id}/delete", JSONObject().put("both", false)) },
-                            deleteAll = if (msg.deleted || !mine) null else ({ menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) }))
+                            deleteAll = if (msg.deleted || !mine) null else ({ menuFor = 0L; call("/api/messages/${msg.id}/delete", JSONObject()) }),
+                            react = if (msg.deleted) null else addReaction)
                     }
                 }
                 }
@@ -1564,6 +1570,10 @@ private fun RoomMessages(
         }
     }
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show()
+    var reacted by remember(kind, roomId) { mutableStateOf(mapOf<Long, JSONArray>()) }
+    fun addReaction(id: Long, emoji: String) {
+        scope.launch { react(context, kind, id, emoji)?.let { reacted = reacted + (id to it) } }
+    }
     fun delete(id: Long, both: Boolean) {
         scope.launch {
             try {
@@ -1588,6 +1598,7 @@ private fun RoomMessages(
                             .combinedClickable(onClick = {}, onLongClick = { menuFor = id }).padding(12.dp)) {
                             Text(name, color = Accent, fontSize = 12.sp)
                             MessageBody(body)
+                ReactionRow(reacted[id] ?: post.optJSONArray("reactions")) { addReaction(id, it) }
                             Text(clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
                         }
                         if (menuFor == id) MessageSheet({ menuFor = 0L },
@@ -1599,7 +1610,8 @@ private fun RoomMessages(
                                 menuFor = 0L }),
                             edit = null, save = { SaveItems(body) { menuFor = 0L } },
                             deleteMine = { menuFor = 0L; delete(id, false) },
-                            deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null)
+                            deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null,
+                            react = { addReaction(id, it); menuFor = 0L })
                     }
                     if (!mine) { Spacer(Modifier.width(6.dp)); Box(Modifier.clickable(enabled = post.optString("handle").isNotBlank()) { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) } }
                 }
@@ -1799,6 +1811,7 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                             Text("جلوگیری از اسکرین‌شات", color = TextWhite, modifier = Modifier.weight(1f))
                             ProtectToggle("kind=channel&id=$id", false)
                         }
+                        ReactionToggle(id)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("اجازه فوروارد و کپی", color = TextWhite, modifier = Modifier.weight(1f))
                             Switch(!info.optBoolean("no_forward"), { post("update", JSONObject().put("no_forward", !it)) })
