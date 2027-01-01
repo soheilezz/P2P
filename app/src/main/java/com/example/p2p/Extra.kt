@@ -155,6 +155,7 @@ fun RoomTools(token: String, kind: String, id: Int) {
                         } })
                     }
                 }
+                if (kind == "group") JoinRequests(token, id)
                 Text("گزارش کارهای مدیران")
             }
             val log = data.optJSONArray("log")
@@ -172,5 +173,96 @@ fun NoAddSwitch(token: String) {
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text("کسی مرا مستقیم به گروه یا کانال اضافه نکند", Modifier.weight(1f))
         Switch(on, { value -> scope.launch { api(token, "/api/no-add", JSONObject().put("on", value))?.let { on = it.optBoolean("on") } } })
+    }
+}
+
+/** 24: tap to preview, so a link is never fetched without asking. */
+@Composable
+fun LinkPreview(text: String) {
+    val url = remember(text) { Regex("""https?://\S+""").find(text)?.value } ?: return
+    var title by remember(url) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = { scope.launch {
+        title = withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = java.net.URL(url).openConnection().apply { connectTimeout = 8000; readTimeout = 8000 }
+                val html = connection.getInputStream().bufferedReader().use { r -> val chunk = CharArray(60000); var n = 0
+                    while (n < chunk.size) { val got = r.read(chunk, n, chunk.size - n); if (got < 0) break; n += got }
+                    String(chunk, 0, n) }
+                Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(html)?.groupValues?.get(1)
+                    ?.let { android.text.Html.fromHtml(it, 0).toString().trim().take(200) }
+            }.getOrNull() ?: "پیش‌نمایشی پیدا نشد"
+        }
+    } }) { Text("🔗 " + (title ?: "پیش‌نمایش لینک"), color = Accent, fontSize = 12.sp) }
+}
+
+/** 37 */
+@Composable
+fun Comments(token: String, post: Long) {
+    var open by remember(post) { mutableStateOf(false) }
+    var lines by remember(post) { mutableStateOf(listOf<String>()) }
+    var draft by remember(post) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun show(r: JSONObject?): Boolean {
+        val list = r?.optJSONArray("comments") ?: return false
+        lines = (0 until list.length()).map { list.getString(it) }
+        return true
+    }
+    TextButton(onClick = { open = true; scope.launch { show(api(token, "/api/comments?post=$post")) } }) { Text("💬 نظرها", color = Accent, fontSize = 12.sp) }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("نظرها") },
+        text = { Column {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 260.dp)) { items(lines.size) { Text(lines[it], Modifier.padding(vertical = 4.dp)) } }
+            OutlinedTextField(draft, { draft = it.take(500) }, label = { Text("نظر شما") })
+        } },
+        confirmButton = { TextButton(onClick = { if (draft.isNotBlank()) scope.launch {
+            if (show(api(token, "/api/comments", JSONObject().put("post", post).put("text", draft)))) draft = ""
+        } }) { Text("ارسال") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+}
+
+/** 2: signed-in devices. */
+@Composable
+fun Sessions(token: String) {
+    var list by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = { open = true; scope.launch { list = api(token, "/api/sessions")?.optJSONArray("sessions") } }) { Text("📱 دستگاه‌های واردشده") }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("دستگاه‌ها") },
+        text = { androidx.compose.foundation.lazy.LazyColumn { items(list?.length() ?: 0) { i ->
+            val s = list!!.getJSONObject(i)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(s.optString("device") + "\n" + s.optString("created").take(10), Modifier.weight(1f))
+                if (s.optBoolean("current")) Text("همین گوشی") else TextButton(onClick = { scope.launch {
+                    api(token, "/api/sessions", JSONObject().put("id", s.optString("id")))?.let { list = it.optJSONArray("sessions") }
+                } }) { Text("خروج") }
+            }
+        } } },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+}
+
+suspend fun registerDevice(token: String) {
+    if (token.isNotBlank()) api(token, "/api/device", JSONObject().put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL))
+}
+
+/** 31: join requests waiting for a group manager. */
+@Composable
+fun JoinRequests(token: String, group: Int) {
+    var data by remember { mutableStateOf<JSONObject?>(null) }
+    val scope = rememberCoroutineScope()
+    fun send(body: JSONObject) { scope.launch { api(token, "/api/join-requests", body.put("group", group))?.let { data = it } } }
+    LaunchedEffect(group) { api(token, "/api/join-requests?group=$group")?.let { data = it } }
+    val info = data ?: return
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("تأیید عضویت توسط مدیر", Modifier.weight(1f))
+        Switch(info.optBoolean("on"), { send(JSONObject().put("on", it)) })
+    }
+    val waiting = info.optJSONArray("waiting") ?: return
+    for (i in 0 until waiting.length()) {
+        val handle = waiting.getString(i)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("@$handle", Modifier.weight(1f))
+            TextButton(onClick = { send(JSONObject().put("handle", handle).put("accept", true)) }) { Text("قبول") }
+            TextButton(onClick = { send(JSONObject().put("handle", handle).put("accept", false)) }) { Text("رد") }
+        }
     }
 }

@@ -199,6 +199,7 @@ class MainActivity : ComponentActivity() {
                     val app = androidx.compose.ui.platform.LocalContext.current
                     LaunchedEffect(token) {
                         app.getSharedPreferences("ui", 0).edit().putString("ntoken", token).apply()
+                        registerDevice(token)
                         if (token.isNotBlank()) startNotify(app)
                     }
                     val host = androidx.compose.ui.platform.LocalContext.current
@@ -568,13 +569,27 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     }
                     var archived by remember { mutableStateOf(context.getSharedPreferences("p2p_pins", 0).getStringSet("archived", emptySet())!!.toSet()) }
                     var showArchived by remember { mutableStateOf(false) }
+                    val folderStore = context.getSharedPreferences("folders", 0)
+                    var folderVersion by remember { mutableIntStateOf(0) }
+                    var folder by remember { mutableStateOf("") }
+                    val folderNames = listOf("خانواده", "دوستان", "کار")
+                    fun folderOf(h: String): String { folderVersion; return folderStore.getString(h, "") ?: "" }
+                    Row { (listOf("") + folderNames).forEach { name ->
+                        TextButton(onClick = { folder = name }) { Text(name.ifEmpty { "همه پوشه‌ها" }, color = if (folder == name) Accent else GrayText, fontSize = 12.sp) }
+                    } }
                     if (archived.isNotEmpty()) TextButton(onClick = { showArchived = !showArchived }) { Text(if (showArchived) "← همه گفتگوها" else "🗄 بایگانی (${archived.size})", color = Accent) }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { (unread == "همه" || it.unread > 0) && (it.handle in archived) == showArchived }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(conversations.filter { (unread == "همه" || it.unread > 0) && (it.handle in archived) == showArchived && (folder.isEmpty() || folderOf(it.handle) == folder) }.sortedByDescending { it.handle in pins }, key = { it.handle }) { c ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(CardBackground).combinedClickable(onClick = { onOpenChat(c.handle) }, onLongClick = { held = c.handle }).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             var muting by remember { mutableStateOf(false) }
                             if (muting) RowMenu("chat:" + cleanHandle(c.handle), { muting = false })
                             DropdownMenu(expanded = held == c.handle, onDismissRequest = { held = "" }) {
+                                folderNames.forEach { name ->
+                                    DropdownMenuItem(text = { Text(if (folderOf(c.handle) == name) "برداشتن از $name" else "پوشه $name") }, onClick = {
+                                        folderStore.edit().putString(c.handle, if (folderOf(c.handle) == name) "" else name).apply()
+                                        folderVersion++; held = ""
+                                    })
+                                }
                                 DropdownMenuItem(text = { Text(if (c.handle in archived) "خروج از بایگانی" else "بایگانی") }, onClick = {
                                     archived = if (c.handle in archived) archived - c.handle else archived + c.handle
                                     context.getSharedPreferences("p2p_pins", 0).edit().putStringSet("archived", archived).apply()
@@ -1764,6 +1779,7 @@ private fun RoomMessages(
                             Text(name, color = Accent, fontSize = 12.sp)
                             if (body.startsWith("📊 ")) PollView(token, kind, post.optLong("id"), body) else MessageBody(body)
                 ReactionRow(reacted[id] ?: post.optJSONArray("reactions")) { addReaction(id, it) }
+                            if (kind == "channel") Comments(token, post.optLong("id"))
                             Text((if (kind == "channel") "👁 ${post.optInt("views")}  " else "") + clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
                         }
                         if (menuFor == id) MessageSheet({ menuFor = 0L },
@@ -1835,6 +1851,7 @@ private fun FileAction(label: String, url: String, name: String, mime: String, o
 
 @Composable
 private fun MessageBody(raw: String) {
+    LinkPreview(raw)
     val quoted = replyPattern.find(raw)
     if (quoted != null) Text("↩ " + quoted.groupValues[1], color = TextWhite, fontSize = 12.sp, maxLines = 2,
         modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF))

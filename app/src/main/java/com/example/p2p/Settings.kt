@@ -45,6 +45,7 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         TextButton(onClick = { wall = (wall + 1) % WALLS.size; ui.edit().putInt("wall", wall).apply() }) { Text("پس‌زمینه چت: " + WALLS[wall].first) }
         MoreSettings(logout)
         NoAddSwitch(sessionToken)
+        Sessions(sessionToken)
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
             Text("پاک کردن حافظه موقت ($cache KB)")
         }
