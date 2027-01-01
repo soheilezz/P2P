@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,7 +156,7 @@ fun RoomTools(token: String, kind: String, id: Int) {
                         } })
                     }
                 }
-                if (kind == "group") JoinRequests(token, id)
+                if (kind == "group") { JoinRequests(token, id); AdminRights(token, id) }
                 Text("گزارش کارهای مدیران")
             }
             val log = data.optJSONArray("log")
@@ -421,7 +422,7 @@ private fun downloadsDir(context: android.content.Context) = java.io.File(contex
 @Composable
 fun DownloadButton(raw: String) {
     val match = remember(raw) { Regex("""\[\[media:([a-f0-9-]{36})\|(image|video|audio|file)\|([^\]|]*)\]\]""").find(raw) } ?: return
-    if (chatProtected) return
+    if (chatProtected || onceMarker.containsMatchIn(raw)) return
     val (id, _, name) = match.destructured
     val context = LocalContext.current
     val file = java.io.File(downloadsDir(context), id.take(8) + "_" + name.replace('/', '_').takeLast(80))
@@ -462,4 +463,89 @@ fun DownloadsCleaner() {
     TextButton(onClick = { downloadsDir(context).listFiles()?.forEach { it.delete() }; size = 0L }) {
         Text("🧹 پاک کردن دانلودها (" + String.format("%.1f", size / 1048576.0) + " مگابایت)")
     }
+}
+
+/** 5: keep several signed-in accounts and switch between them. */
+@Composable
+fun Accounts() {
+    val context = LocalContext.current
+    val profile = context.getSharedPreferences("p2p_profile", 0)
+    val store = context.getSharedPreferences("accounts", 0)
+    var open by remember { mutableStateOf(false) }
+    var version by remember { mutableIntStateOf(0) }
+    val current = profile.getString("handle", "") ?: ""
+    fun use(saved: JSONObject?) {
+        store.edit().putString(current, JSONObject().put("token", profile.getString("token", "")).put("name", profile.getString("name", "")).toString()).apply()
+        val editor = profile.edit().clear()
+        if (saved != null) editor.putString("token", saved.optString("token")).putString("name", saved.optString("name")).putString("handle", saved.optString("handle"))
+        editor.commit()
+        (context as? android.app.Activity)?.recreate()
+    }
+    TextButton(onClick = { open = true }) { Text("👥 حساب‌ها") }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("حساب‌ها") },
+        text = { Column {
+            version
+            Text("● $current")
+            store.all.keys.filter { it != current }.forEach { handle ->
+                Row {
+                    TextButton(onClick = { use(JSONObject(store.getString(handle, "{}")!!).put("handle", handle)) }) { Text("ورود با $handle") }
+                    TextButton(onClick = { store.edit().remove(handle).commit(); version++ }) { Text("حذف") }
+                }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { use(null) }) { Text("افزودن حساب") } })
+}
+
+/** 12: set by the private chat; the next photo is sent as view-once. */
+var sendOnce by mutableStateOf(false)
+
+@Composable
+fun OnceButton() {
+    DisposableEffect(Unit) { onDispose { sendOnce = false } }
+    TextButton(onClick = { sendOnce = !sendOnce }) { Text(if (sendOnce) "① عکس بعدی یک‌بار دیدنی ✓" else "① یک‌بار دیدنی", color = Accent, fontSize = 12.sp) }
+}
+
+val onceMarker = Regex("""\[\[media:([a-f0-9-]{36})\|image\|once_[^\]|]*\]\]""")
+
+@Composable
+fun OnceView(id: String) {
+    var picture by remember(id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(onClick = { scope.launch {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { java.net.URL("$SERVER_URL/media/$id").openStream().use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+        // The server deletes the photo before it is shown, and only for the recipient.
+        if (loaded != null && api(sessionToken, "/api/view-once", JSONObject().put("id", id)) != null) picture = loaded
+        else android.widget.Toast.makeText(context, "فقط گیرنده، و فقط یک بار، می‌تواند ببیند", android.widget.Toast.LENGTH_SHORT).show()
+    } }) { Text("👁 مشاهده‌ی یک‌بار", color = androidx.compose.ui.graphics.Color.White) }
+    picture?.let { bitmap ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { picture = null },
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+            androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** 29: the owner narrows what one group admin may do. */
+@Composable
+fun AdminRights(token: String, group: Int) {
+    var handle by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var members by remember { mutableStateOf(true) }
+    var delete by remember { mutableStateOf(true) }
+    Text("دسترسی مدیر (فقط مالک)")
+    OutlinedTextField(handle, { handle = it }, label = { Text("شناسه مدیر") })
+    listOf("مدیریت اعضا" to true, "حذف پیام دیگران" to false).forEach { (name, isMembers) ->
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f))
+            Switch(if (isMembers) members else delete, { if (isMembers) members = it else delete = it })
+        }
+    }
+    TextButton(onClick = { scope.launch {
+        val ok = api(token, "/api/admin-perms", JSONObject().put("group", group).put("handle", handle).put("members", members).put("delete", delete)) != null
+        android.widget.Toast.makeText(context, if (ok) "ذخیره شد" else "فقط مالک، برای یک مدیر", android.widget.Toast.LENGTH_SHORT).show()
+    } }) { Text("ذخیره دسترسی") }
 }

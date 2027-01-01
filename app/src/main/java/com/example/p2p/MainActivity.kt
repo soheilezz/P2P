@@ -520,7 +520,9 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         if (error.isNotBlank()) Text(error, color = if (error.contains("ذخیره") || error.contains("موفق")) Accent else Color(0xFFFF7777),
             modifier = Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        val tabFade = remember { androidx.compose.animation.core.Animatable(1f) }
+        LaunchedEffect(tab) { tabFade.snapTo(0f); tabFade.animateTo(1f, androidx.compose.animation.core.tween(220)) }
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = tabFade.value; translationY = (1f - tabFade.value) * 40f }) {
             when (tab) {
                 "چت‌ها" -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
                     var found by remember { mutableStateOf(listOf<JSONObject>()) }
@@ -1227,6 +1229,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { openChatSound(host2, cleanHandle(otherHandle)) }) { Text("🔔 صدا", color = Accent, fontSize = 12.sp) }
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
             TimerButton(token, cleanHandle(otherHandle))
+            OnceButton()
             if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
             TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
         }
@@ -1234,7 +1237,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             val link = Regex("""https?://\S+""")
             val found = messages.filter { !it.deleted }.mapNotNull { m ->
                 val media = mediaPattern.find(m.body)
-                if (media != null) media.destructured.let { (id, _, name) -> name to "$SERVER_URL/media/$id" }
+                if (onceMarker.containsMatchIn(m.body)) null else if (media != null) media.destructured.let { (id, _, name) -> name to "$SERVER_URL/media/$id" }
                 else link.find(m.body)?.let { it.value to it.value }
             }.reversed()
             AlertDialog(onDismissRequest = { gallery = false }, title = { Text("فایل‌ها و لینک‌ها") },
@@ -1397,7 +1400,7 @@ private var uploadProgress by mutableStateOf(0f)
 private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
     if (bytes.size > 20_000_000) error("حجم فایل باید کمتر از ۲۰ مگابایت باشد")
     val id = withContext(Dispatchers.IO) {
-        val id = apiRequest("/api/upload", "POST", token, JSONObject().put("name", name).put("mime", mime)).getString("id")
+        val id = apiRequest("/api/upload", "POST", token, JSONObject().put("name", if (sendOnce && mime.startsWith("image/")) "once_$name" else name).put("mime", mime)).getString("id")
         // 600,000 bytes become 800,000 characters, so every piece decodes on its own.
         var from = 0
         var seq = 0
@@ -1414,7 +1417,9 @@ private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: 
         id
     }
     val kind = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "video"; mime.startsWith("audio/") -> "audio"; else -> "file" }
-    return "[[media:" + id + "|" + kind + "|" + name.replace("|", " ").replace("]", " ") + "]]"
+    val once = sendOnce && kind == "image"
+    if (once) sendOnce = false
+    return "[[media:" + id + "|" + kind + "|" + (if (once) "once_" else "") + name.replace("|", " ").replace("]", " ") + "]]"
 }
 
 /** Large photos are shrunk so that they upload quickly and fit the limit. */
@@ -1892,6 +1897,11 @@ private fun FileAction(label: String, url: String, name: String, mime: String, o
 
 @Composable
 private fun MessageBody(raw: String) {
+    val once = onceMarker.find(raw)
+    if (once != null) {
+        OnceView(once.groupValues[1])
+        return
+    }
     LinkPreview(raw)
     DownloadButton(raw)
     val quoted = replyPattern.find(raw)
