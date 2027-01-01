@@ -1,6 +1,13 @@
 package com.example.p2p
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Poll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -102,7 +109,7 @@ fun PollButton(onSend: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var question by remember { mutableStateOf("") }
     var options by remember { mutableStateOf("") }
-    TextButton(onClick = { open = true }) { Text("📊 نظرسنجی", color = Accent, fontSize = 12.sp) }
+    TextButton(onClick = { open = true }) { Icon(Icons.Default.Poll, null, tint = Accent); Spacer(Modifier.width(8.dp)); Text("نظرسنجی") }
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("نظرسنجی تازه") },
         text = { Column {
             OutlinedTextField(question, { question = it.take(200) }, label = { Text("سؤال") })
@@ -125,13 +132,23 @@ fun PollView(token: String, kind: String, id: Long, body: String) {
     fun show(r: JSONObject?) { if (r != null) { votes = r.optJSONObject("votes"); mine = r.optInt("mine", -1) } }
     LaunchedEffect(id) { while (true) { show(api(token, "/api/poll?kind=$kind&id=$id")); kotlinx.coroutines.delay(15000) } }
     val lines = body.lines()
-    Column {
-        Text(lines.first())
+    val total = lines.drop(1).indices.sumOf { votes?.optInt(it.toString()) ?: 0 }
+    Column(Modifier.widthIn(min = 230.dp, max = 300.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Icon(Icons.Default.Poll, null, tint = Accent)
+            Spacer(Modifier.width(8.dp))
+            Text(lines.first().removePrefix("📊 "), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        }
         lines.drop(1).forEachIndexed { index, option ->
-            TextButton(onClick = { scope.launch { show(api(token, "/api/poll", JSONObject().put("kind", kind).put("id", id).put("choice", index))) } }) {
-                Text((if (mine == index) "● " else "○ ") + option + "  (" + (votes?.optInt(index.toString()) ?: 0) + ")", color = themed(0xFFF1EEFF))
+            val count = votes?.optInt(index.toString()) ?: 0
+            val share = if (total == 0) 0f else count.toFloat() / total
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp).border(1.dp, if (mine == index) Accent else Accent.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                .clickable { scope.launch { show(api(token, "/api/poll", JSONObject().put("kind", kind).put("id", id).put("choice", index))) } }.padding(10.dp)) {
+                Row { Text((if (mine == index) "✓ " else "") + option, Modifier.weight(1f)); Text("${(share * 100).toInt()}٪", fontSize = 12.sp) }
+                LinearProgressIndicator(progress = { share }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), color = Accent)
             }
         }
+        Text("$total رأی", fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -502,7 +519,6 @@ var sendOnce by mutableStateOf(false)
 
 @Composable
 fun OnceButton() {
-    DisposableEffect(Unit) { onDispose { sendOnce = false } }
     TextButton(onClick = { sendOnce = !sendOnce }) { Text(if (sendOnce) "① عکس بعدی یک‌بار دیدنی ✓" else "① یک‌بار دیدنی", color = Accent, fontSize = 12.sp) }
 }
 
@@ -551,17 +567,43 @@ fun AdminRights(token: String, group: Int) {
     } }) { Text("ذخیره دسترسی") }
 }
 
-/** 60: large emoji stickers, sent as ordinary messages. */
+var attachExtras by mutableStateOf<@Composable (() -> Unit) -> Unit>({})
+
+val stickerMarker = Regex("""\[\[media:([a-f0-9-]{36})\|image\|(once_)?sticker_[^\]|]*\]\]""")
+
+/** 60: stickers made from the person's own pictures. */
 @Composable
-fun StickerButton(onSend: (String) -> Unit) {
+fun StickerButton(token: String, onSend: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val folder = remember { java.io.File(context.filesDir, "stickers").apply { mkdirs() } }
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("😀 استیکر", color = Accent, fontSize = 12.sp) }
-    val stickers = "😀 😂 🥰 😎 🤔 😭 😡 🥳 👍 👎 👏 🙏 ❤️ 💔 🔥 🎉 🌹 🐱 🐶 🍕 ☕ ⚽ 🚀 💯".split(" ")
-    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("استیکر") },
-        text = { Column { stickers.chunked(6).forEach { row -> Row { row.forEach { sticker ->
-            Text(sticker, Modifier.weight(1f).clickable { open = false; onSend("🧩" + sticker) }.padding(6.dp), fontSize = 26.sp)
-        } } } } },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+    var files by remember { mutableStateOf(folder.listFiles()?.toList() ?: emptyList()) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) runCatching {
+            val source = context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+            val scale = 384f / maxOf(source.width, source.height)
+            val small = android.graphics.Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true)
+            java.io.File(folder, "sticker_${System.currentTimeMillis()}.png").outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            files = folder.listFiles()?.toList() ?: emptyList()
+        }
+    }
+    TextButton(onClick = { open = true }) {
+        Icon(Icons.Default.EmojiEmotions, null, tint = Accent); Spacer(Modifier.width(8.dp)); Text("استیکر")
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("استیکرهای من") },
+        text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+            files.chunked(3).forEach { row -> Row { row.forEach { file ->
+                val picture = remember(file) { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
+                if (picture != null) androidx.compose.foundation.Image(picture, null, Modifier.size(84.dp).padding(4.dp).clickable {
+                    open = false
+                    scope.launch { runCatching { onSend(upload(token, file.readBytes(), file.name, "image/png")) }
+                        .onFailure { android.widget.Toast.makeText(context, "استیکر ارسال نشد", android.widget.Toast.LENGTH_SHORT).show() } }
+                })
+            } } }
+            if (files.isEmpty()) Text("با «افزودن» از عکس‌های خودت استیکر بساز.")
+        } },
+        confirmButton = { TextButton(onClick = { pick.launch("image/*") }) { Text("＋ افزودن") } })
 }
 
 val gifMarker = Regex("""\[\[media:([a-f0-9-]{36})\|image\|[^\]|]*\.(gif|GIF)\]\]""")
@@ -571,7 +613,8 @@ val gifMarker = Regex("""\[\[media:([a-f0-9-]{36})\|image\|[^\]|]*\.(gif|GIF)\]\
 fun GifView(id: String) {
     var drawable by remember(id) { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
     LaunchedEffect(id) {
-        if (android.os.Build.VERSION.SDK_INT >= 28) drawable = withContext(Dispatchers.IO) {
+        if (android.os.Build.VERSION.SDK_INT < 28) drawable = withContext(Dispatchers.IO) { runCatching { java.net.URL("$SERVER_URL/media/$id").openStream().use { android.graphics.drawable.Drawable.createFromStream(it, id) } }.getOrNull() }
+        else drawable = withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = java.net.URL("$SERVER_URL/media/$id").readBytes()
                 android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)))

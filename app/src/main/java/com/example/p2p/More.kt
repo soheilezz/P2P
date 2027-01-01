@@ -1,6 +1,12 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.example.p2p
 
+import androidx.compose.material.icons.filled.Edit
+
+import androidx.compose.foundation.clickable
+
+import androidx.compose.foundation.background
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -140,8 +146,10 @@ fun GroupSettings(id: Int, close: () -> Unit, photo: suspend (ByteArray, String)
             else {
                 val manage = data.optString("role") != "member"
                 ProfileHeader(data.optString("avatar_url"), data.optString("title"), "${data.optInt("members")} عضو")
+                if (manage) Box(Modifier.align(Alignment.CenterHorizontally).size(36.dp).background(Accent, androidx.compose.foundation.shape.CircleShape).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Edit, "تغییر عکس گروه", tint = androidx.compose.ui.graphics.Color.White)
+                }
                 if (manage) {
-                    TextButton(onClick = { picker.launch("image/*") }) { Text("تغییر عکس گروه") }
                     Row(verticalAlignment = Alignment.CenterVertically) { Text("جلوگیری از اسکرین‌شات", Modifier.weight(1f)); ProtectToggle("kind=group&id=$id", false) }
                     OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("نام گروه") })
                     OutlinedTextField(about, { about = it }, Modifier.fillMaxWidth(), label = { Text("توضیحات") })

@@ -42,6 +42,8 @@ class NotifyService : Service() {
                                         ?.let { if (it.contains("🔒1:")) "🔒 پیام رمزشده" else it }?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده", key))
                             edit.putInt(key, count)
                         }
+                        val present = (0 until items.length()).map { items.getJSONObject(it).getString("key") }.toSet()
+                        seen.all.keys.filter { !it.startsWith("tg:") && it !in present }.forEach { edit.remove(it) }
                         edit.apply()
                     }
                     if (ticks++ % 10 == 0 && !isQuiet(this@NotifyService)) runCatching {

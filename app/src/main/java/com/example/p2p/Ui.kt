@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.p2p
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
@@ -28,8 +29,7 @@ private val Panel: Color get() = themed(0xFF12102B)
 private val Chip: Color get() = themed(0xFF1A1638)
 private val Night: Color get() = themed(0xFF07071A)
 
-private val tabs = listOf("چت‌ها" to Icons.Default.Forum, "گروه‌ها" to Icons.Default.Groups,
-    "کانال‌ها" to Icons.Default.Campaign, "تلگرام" to Icons.Default.Send, "پروفایل" to Icons.Default.Person)
+private val tabs get() = navTabs()
 
 @Composable
 fun Logo(width: Dp = 120.dp) = Image(androidx.compose.ui.res.painterResource(R.drawable.p2p_logo), "P2P", Modifier.width(width), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
@@ -92,12 +92,33 @@ private fun Wheel(start: Int, close: () -> Unit, pick: (String) -> Unit) {
     val shown = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
     val entries = tabs + ("تنظیمات" to Icons.Default.Settings)
+    val stars = favorites()
+    var starAt by remember { mutableFloatStateOf(((stars.size - 1) / 2f).coerceAtLeast(0f)) }
+    var left by remember { mutableStateOf(false) }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Night).clickable { close() }
-                .draggable(rememberDraggableState { at = (at - it / 220f).coerceIn(0f, entries.lastIndex.toFloat()) },
-                    Orientation.Vertical, onDragStopped = { at = at.roundToInt().toFloat() })) {
+                .pointerInput(stars.size) {
+                    detectVerticalDragGestures(onDragStart = { left = stars.isNotEmpty() && it.x < size.width / 2 },
+                        onDragEnd = { at = at.roundToInt().toFloat(); starAt = starAt.roundToInt().toFloat() }) { _, dy ->
+                        if (left) starAt = (starAt - dy / 220f).coerceIn(0f, stars.lastIndex.toFloat())
+                        else at = (at - dy / 220f).coerceIn(0f, entries.lastIndex.toFloat())
+                    }
+                }) {
                 Box(Modifier.align(Alignment.TopStart).padding(24.dp).alpha(shown.value)) { Logo(130.dp) }
+                stars.forEachIndexed { i, (key, title) ->
+                    val d = i - starAt; val on = abs(d) < .5f
+                    val slide = ((1f - shown.value) * (120 + 40 * abs(d))).dp
+                    Row(Modifier.offset(x = 14.dp - (7 * d * d).dp - slide, y = maxHeight / 2 + (84 * d).dp - 26.dp)
+                        .width(170.dp).graphicsLayerCompat(d * 5, 1f - min(abs(d) * .2f, .7f)).clickable { openFavorite = key; close() },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(66.dp, 50.dp).background(if (on) Purple else Chip, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(favoriteIcon(key), title, tint = if (on) Color.White else Soft)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(title, color = themed(0xFFF1EEFF), fontSize = if (on) 16.sp else 14.sp, maxLines = 1)
+                    }
+                }
                 entries.forEachIndexed { i, (label, icon) ->
                     val slide = ((1f - shown.value) * (120 + 40 * abs(i - at))).dp
                     val d = i - at; val on = abs(d) < .5f
@@ -126,6 +147,7 @@ fun AttachSheet(close: () -> Unit, pick: (String) -> Unit) = ModalBottomSheet(cl
         Tile(Icons.Default.Description, "فایل", themed(0xFF3B82F6)) { pick("*/*") }
         Tile(Icons.Default.MusicNote, "موسیقی", themed(0xFFE08A3C)) { pick("audio/*") }
     }
+    attachExtras(close)
 }
 
 @Composable

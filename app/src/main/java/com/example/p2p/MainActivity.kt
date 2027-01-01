@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
         Accent = ACCENTS[ui.getInt("accent", 0)].second
         lightMode = ui.getBoolean("light", false)
         E2e.app = applicationContext
+        navContext = applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             ui.edit().putString("crash", e.stackTraceToString().take(4000)).commit()
@@ -540,10 +541,38 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
         if (error.isNotBlank()) Text(error, color = if (error.contains("ذخیره") || error.contains("موفق")) Accent else themed(0xFFFF7777),
             modifier = Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
 
+        fun openKey(key: String, title: String) {
+            val kind = key.substringBefore(':'); val id = key.substringAfter(':')
+            if (kind == "chat") onOpenChat(id) else openDetail(kind, JSONObject().put("id", id.toInt()).put("title", title)
+                .put("owner_id", channels.firstOrNull { it.optInt("id") == id.toInt() }?.optInt("owner_id") ?: 0))
+        }
+        LaunchedEffect(openFavorite) {
+            if (openFavorite.isNotEmpty()) {
+                favorites().firstOrNull { it.first == openFavorite }?.let { openKey(it.first, it.second) }
+                openFavorite = ""
+            }
+        }
         val tabFade = remember { androidx.compose.animation.core.Animatable(1f) }
         LaunchedEffect(tab) { tabFade.snapTo(0f); tabFade.animateTo(1f, androidx.compose.animation.core.tween(220)) }
         Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = tabFade.value; translationY = (1f - tabFade.value) * 40f }) {
             when (tab) {
+                "همه", "علاقه‌مندی" -> {
+                    val all = if (tab == "علاقه‌مندی") favorites() else
+                        conversations.map { "chat:" + it.handle to shownHandle(it.handle) } +
+                        groups.map { "group:" + it.optInt("id") to it.optString("title") } +
+                        channels.map { "channel:" + it.optInt("id") to it.optString("title") }
+                    LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (all.isEmpty()) item { Text("هنوز چیزی اینجا نیست. برای افزودن به علاقه‌مندی، روی چت، گروه یا کانال نگه دار.", color = GrayText) }
+                        items(all) { (key, title) ->
+                            Row(Modifier.fillMaxWidth().background(CardBackground, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                .clickable { openKey(key, title) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(favoriteIcon(key), null, tint = Accent)
+                                Text(title, Modifier.weight(1f).padding(horizontal = 12.dp), color = TextWhite)
+                                Text(if (isFavorite(key)) "★" else "☆", Modifier.clickable { toggleFavorite(key, title) }.padding(6.dp), color = Accent)
+                            }
+                        }
+                    }
+                }
                 "چت‌ها" -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
                     var found by remember { mutableStateOf(listOf<JSONObject>()) }
                     val clipboard = LocalClipboardManager.current
@@ -627,6 +656,8 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                                     if (archived.isEmpty()) showArchived = false
                                     held = ""
                                 })
+                                DropdownMenuItem(text = { Text(if (isFavorite("chat:" + c.handle)) "★ برداشتن از علاقه‌مندی" else "☆ افزودن به علاقه‌مندی") },
+                                    onClick = { toggleFavorite("chat:" + c.handle, shownHandle(c.handle)); held = "" })
                                 DropdownMenuItem(text = { Text("بی‌صدا / باصدا") }, onClick = { held = ""; muting = true })
                                 DropdownMenuItem(text = { Text(if (c.handle in pins) "برداشتن سنجاق" else "سنجاق کردن") }, onClick = {
                                     pins = if (c.handle in pins) pins - c.handle else pins + c.handle
@@ -672,7 +703,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         var menu by remember { mutableStateOf(false) }
                         RoomRow(g, "${g.optInt("member_count")} عضو", stats.optJSONObject("group")?.optJSONObject(g.optString("id")), { menu = true }) { openDetail("group", g) }
                         val owner = g.optString("role") == "owner"
-                        if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "group", g.optInt("id").toString()) }))
+                        if (menu) RowMenu("group:${g.optInt("id")}", { menu = false }, listOf((if (isFavorite("group:" + g.optInt("id"))) "★ برداشتن از علاقه‌مندی" else "☆ افزودن به علاقه‌مندی") to { toggleFavorite("group:" + g.optInt("id"), g.optString("title")) }, "ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "group", g.optInt("id").toString()) }))
                         if (remove) RemoveDialog(token, g.optString("title"), listOf((if (owner) "حذف گروه" else "ترک گروه") to "/api/groups/${g.optInt("id")}/${if (owner) "delete" else "leave"}"),
                             { remove = false }) { groups = groups.filter { it.optInt("id") != g.optInt("id") } }
                     } }
@@ -688,7 +719,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                         var remove by remember { mutableStateOf(false) }
                         var menu by remember { mutableStateOf(false) }
                         RoomRow(c, "", stats.optJSONObject("channel")?.optJSONObject(c.optString("id")), { menu = true }) { openDetail("channel", c) }
-                        if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf("ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "channel", c.optInt("id").toString()) }))
+                        if (menu) RowMenu("channel:${c.optInt("id")}", { menu = false }, listOf((if (isFavorite("channel:" + c.optInt("id"))) "★ برداشتن از علاقه‌مندی" else "☆ افزودن به علاقه‌مندی") to { toggleFavorite("channel:" + c.optInt("id"), c.optString("title")) }, "ترک یا حذف" to { remove = true }, "گزارش" to { report(context, token, "channel", c.optInt("id").toString()) }))
                         if (remove) RemoveDialog(token, c.optString("title"), listOf("ترک کانال" to "/api/channels/${c.optInt("id")}/leave", "حذف کانال (مالک)" to "/api/channels/${c.optInt("id")}/delete"),
                             { remove = false }) { channels = channels.filter { it.optInt("id") != c.optInt("id") } }
                     } }
@@ -801,7 +832,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             } else {
                 if (error.isNotBlank()) Text(error, color = themed(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
-                Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
+                if (isGroup) Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
                 var topic by remember(activeKind, activeId) { mutableStateOf("") }
                 if (isGroup) TopicBar(activePosts.map { it.optString("body") }, topic) { topic = it; detailInput = if (it.isEmpty()) "" else "#$it " }
                 LaunchedEffect(topic, detailInput.isEmpty()) { if (topic.isNotEmpty() && detailInput.isEmpty()) detailInput = "#$topic " }
@@ -828,7 +859,12 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (isGroup || "post" in perms) {
                     GroupGate(if (isGroup) activeId else 0) {
                     Column {
-                    Row { PollButton { detailInput = it; sendDetail() }; StickerButton { detailInput = it; sendDetail() } }
+                    SideEffect { attachExtras = { close ->
+                        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                            PollButton { detailInput = it; sendDetail(); close() }
+                            StickerButton(token) { detailInput = it; sendDetail(); close() }
+                        }
+                    } }
                     if (!isGroup && detailInput.isNotBlank()) ScheduleButton(token, JSONObject().put("channel", activeId), detailInput) { detailInput = "" }
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
@@ -1108,6 +1144,8 @@ private fun AvatarPicker(token: String, onDone: (String) -> Unit) {
 fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () -> Unit) {
     BackHandler { onBack() }
     val scope = rememberCoroutineScope()
+    var gallery by remember { mutableStateOf(false) }
+    val host2 = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     val list = rememberLazyListState()
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
@@ -1139,6 +1177,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), E2e.incoming(otherHandle, m.optString("body")), m.optString("created_at"),
                 m.optBoolean("edited"), m.optBoolean("deleted"), E2e.incoming(otherHandle, m.optString("reply_body")), m.optString("forwarded_from"), m.optJSONArray("reactions")?.toString() ?: "[]")
         }
+        messages = messages.filterNot { it.deleted }
         peer = result.optJSONObject("peer") ?: JSONObject()
         readId = result.optLong("read_id")
     }
@@ -1222,6 +1261,10 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             Box {
                 IconButton(onClick = { chatMenu = true }) { Icon(Icons.Default.MoreVert, "بیشتر", tint = Accent) }
                 DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
+                    E2eButton(token, cleanHandle(otherHandle))
+                    TimerButton(token, cleanHandle(otherHandle))
+                    TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
+                    TextButton(onClick = { openChatSound(host2, cleanHandle(otherHandle)) }) { Text("🔔 صدا و بی‌صدا", color = Accent, fontSize = 12.sp) }
                     DropdownMenuItem(text = { Text("پاک کردن گفتگو برای من") }, onClick = { chatMenu = false; confirmClear = false })
                     if (!saved) DropdownMenuItem(text = { Text("حذف گفتگو برای هر دو") }, onClick = { chatMenu = false; confirmClear = true })
                 }
@@ -1255,19 +1298,21 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
         }
         PinBar("with=" + cleanHandle(otherHandle))
-        var gallery by remember { mutableStateOf(false) }
-        val host2 = androidx.compose.ui.platform.LocalContext.current
-        Row(Modifier.padding(horizontal = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-            ShareButtons { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
-            if (input.isNotBlank() && editing == null && !input.startsWith("🔕")) TextButton(onClick = { input = "🔕 $input" }) { Text("🔕 بی‌صدا", color = Accent, fontSize = 12.sp) }
-            TextButton(onClick = { openChatSound(host2, cleanHandle(otherHandle)) }) { Text("🔔 صدا", color = Accent, fontSize = 12.sp) }
-            TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
-            TimerButton(token, cleanHandle(otherHandle))
-            E2eButton(token, cleanHandle(otherHandle))
-            OnceButton()
-            StickerButton { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
-            if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
-            TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
+        DisposableEffect(otherHandle) { onDispose { sendOnce = false } }
+        SideEffect { attachExtras = { close ->
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                fun send(text: String) { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", text)); close() }
+                StickerButton(token) { send(it) }
+                Row { ShareButtons { send(it) } }
+                OnceButton()
+                if (input.isNotBlank() && editing == null) {
+                    ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
+                    if (!input.startsWith("🔕")) TextButton(onClick = { input = "🔕 $input"; close() }) { Text("🔕 ارسال بی‌صدا", color = Accent) }
+                }
+            }
+        } }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("⚠ گزارش کاربر", color = GrayText, fontSize = 12.sp) }
         }
         if (gallery) {
             val link = Regex("""https?://\S+""")
@@ -1433,7 +1478,7 @@ private fun previewText(raw: String): String {
 
 private var uploadProgress by mutableStateOf(0f)
 
-private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
+internal suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
     if (bytes.size > 20_000_000) error("حجم فایل باید کمتر از ۲۰ مگابایت باشد")
     val id = withContext(Dispatchers.IO) {
         val id = apiRequest("/api/upload", "POST", token, JSONObject().put("name", if (sendOnce && mime.startsWith("image/")) "once_$name" else name).put("mime", mime)).getString("id")
@@ -1574,13 +1619,22 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
     if (preview) {
         val player = remember { android.media.MediaPlayer() }
         DisposableEffect(Unit) { onDispose { player.release() } }
+        var playing by remember { mutableStateOf(false) }
+        var progress by remember { mutableStateOf(0f) }
+        var length by remember { mutableStateOf(0) }
+        LaunchedEffect(Unit) { runCatching { player.setDataSource(voice.absolutePath); player.prepare(); length = player.duration / 1000 }; player.setOnCompletionListener { playing = false; progress = 1f } }
+        LaunchedEffect(playing) { while (playing) { progress = player.currentPosition / player.duration.coerceAtLeast(1).toFloat(); kotlinx.coroutines.delay(100) } }
         AlertDialog(onDismissRequest = { preview = false }, title = { Text("پیام صوتی") },
-            text = { TextButton(onClick = { runCatching {
-                if (player.isPlaying) player.stop()
-                player.reset(); player.setDataSource(voice.absolutePath); player.prepare(); player.start()
-            } }) { Text("▶ شنیدن") } },
-            confirmButton = { TextButton(onClick = { preview = false; send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") } }) { Text("ارسال") } },
-            dismissButton = { TextButton(onClick = { preview = false }) { Text("حذف") } })
+            text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).background(Accent, CircleShape).clickable { runCatching { if (playing) player.pause() else player.start(); playing = !playing } },
+                    contentAlignment = Alignment.Center) { Text(if (playing) "❚❚" else "▶", color = Color.White, fontSize = 18.sp) }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp), color = Accent)
+                    Text("%d:%02d".format(length / 60, length % 60), fontSize = 12.sp, color = GrayText)
+                }
+            } },
+            confirmButton = { Button(onClick = { preview = false; send { Triple(voice.readBytes(), "voice.m4a", "audio/mp4") } }) { Text("ارسال ➤") } },
+            dismissButton = { TextButton(onClick = { preview = false }) { Text("🗑 حذف", color = themed(0xFFFF7B93)) } })
     }
 
     OutlinedTextField(value, onValue, placeholder = { Text(hint) }, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f), maxLines = 4,
@@ -1949,6 +2003,11 @@ private fun MessageBody(raw: String) {
         OnceView(once.groupValues[1])
         return
     }
+    val sticker = stickerMarker.find(raw)
+    if (sticker != null) {
+        GifView(sticker.groupValues[1])
+        return
+    }
     val gif = gifMarker.find(raw)
     if (gif != null) {
         GifView(gif.groupValues[1])
@@ -2106,6 +2165,8 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                             ProtectToggle("kind=channel&id=$id", false)
                         }
                         ReactionToggle(id)
+                        RulesBar(token, "channel", id)
+                        RoomTools(token, "channel", id)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("اجازه فوروارد و کپی", color = TextWhite, modifier = Modifier.weight(1f))
                             Switch(!info.optBoolean("no_forward"), { post("update", JSONObject().put("no_forward", !it)) })

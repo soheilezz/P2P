@@ -32,32 +32,42 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
         Text("تنظیمات", fontSize = 22.sp, color = Color.White)
-        Toggle("drop", "انیمیشن قطره‌ای نوار پایین")
-        Toggle("haptic", "لرزش هنگام نگه داشتن")
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Toggle("cache", "ذخیره پیام‌ها روی گوشی")
-        AppLockSwitch()
-        val colors = context.getSharedPreferences("ui", 0)
-        var picked by remember { mutableIntStateOf(colors.getInt("accent", 0)) }
-        TextButton(onClick = { picked = (picked + 1) % ACCENTS.size; Accent = ACCENTS[picked].second; colors.edit().putInt("accent", picked).apply() }) { Text("رنگ اصلی: " + ACCENTS[picked].first) }
-        val ui = context.getSharedPreferences("ui", 0)
-        var wall by remember { mutableIntStateOf(ui.getInt("wall", 0)) }
-        TextButton(onClick = { wall = (wall + 1) % WALLS.size; ui.edit().putInt("wall", wall).apply() }) { Text("پس‌زمینه چت: " + WALLS[wall].first) }
-        MoreSettings(logout)
-        NoAddSwitch(sessionToken)
-        Sessions(sessionToken)
-        Accounts()
-        val look = context.getSharedPreferences("ui", 0)
-        TextButton(onClick = { lightMode = !lightMode; look.edit().putBoolean("light", lightMode).apply() }) { Text(if (lightMode) "🌙 حالت تیره" else "☀️ حالت روشن") }
-        QrApprove(sessionToken)
-        SecondPassword(sessionToken)
-        BackupCodes(sessionToken)
-        DownloadsCleaner()
-        PrivacySwitches(sessionToken)
-        AdminPanel(sessionToken)
-        TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
-            Text("پاک کردن حافظه موقت ($cache KB)")
+        Section("🎨 ظاهر") {
+            Toggle("drop", "انیمیشن قطره‌ای نوار پایین")
+            Toggle("haptic", "لرزش هنگام نگه داشتن")
+            val colors = context.getSharedPreferences("ui", 0)
+            var picked by remember { mutableIntStateOf(colors.getInt("accent", 0)) }
+            TextButton(onClick = { picked = (picked + 1) % ACCENTS.size; Accent = ACCENTS[picked].second; colors.edit().putInt("accent", picked).apply() }) { Text("رنگ اصلی: " + ACCENTS[picked].first) }
+            val ui = context.getSharedPreferences("ui", 0)
+            var wall by remember { mutableIntStateOf(ui.getInt("wall", 0)) }
+            TextButton(onClick = { wall = (wall + 1) % WALLS.size; ui.edit().putInt("wall", wall).apply() }) { Text("پس‌زمینه چت: " + WALLS[wall].first) }
+            val look = context.getSharedPreferences("ui", 0)
+            TextButton(onClick = { lightMode = !lightMode; look.edit().putBoolean("light", lightMode).apply() }) { Text(if (lightMode) "🌙 حالت تیره" else "☀️ حالت روشن") }
         }
+        Section("↕ نوار پایین") { NavEditor() }
+        Section("👤 حساب و ورود") {
+            Accounts()
+            Sessions(sessionToken)
+            QrApprove(sessionToken)
+            SecondPassword(sessionToken)
+            BackupCodes(sessionToken)
+        }
+        Section("🔒 حریم خصوصی") {
+            AppLockSwitch()
+            PrivacySwitches(sessionToken)
+            NoAddSwitch(sessionToken)
+        }
+        Section("💾 حافظه") {
+            Toggle("cache", "ذخیره پیام‌ها روی گوشی")
+            DownloadsCleaner()
+            TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
+                Text("پاک کردن حافظه موقت ($cache KB)")
+            }
+        }
+        Section("🔔 اعلان و سایر") {
+        MoreSettings(logout)
+        }
+        AdminPanel(sessionToken)
         TextButton(onClick = { confirm = true }) { Text("خروج از حساب", color = themed(0xFFFF7B93)) }
         Text("P2P نسخه " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = themed(0xFF9D97C4), fontSize = 12.sp)
     }
@@ -73,3 +83,11 @@ fun LogoutDialog(close: () -> Unit, logout: () -> Unit) = AlertDialog(onDismissR
 val WALLS = listOf("پیش‌فرض" to Color.Transparent, "آبی" to Color(0xFF0B1D33), "سبز" to Color(0xFF0C241C), "زرشکی" to Color(0xFF2A0E1C))
 
 val ACCENTS = listOf("بنفش" to Color(0xFF8B5CF6), "آبی" to Color(0xFF3B82F6), "سبز" to Color(0xFF10B981), "صورتی" to Color(0xFFEC4899), "نارنجی" to Color(0xFFF97316))
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) { Text(title, Modifier.weight(1f), fontSize = 16.sp); Text(if (open) "▲" else "▼") }
+    if (open) Column { content() }
+    HorizontalDivider()
+}
