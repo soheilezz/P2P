@@ -648,3 +648,38 @@ fun LinkedPost(token: String) {
     AlertDialog(onDismissRequest = { openedLink = "" }, title = { Text("پست کانال") }, text = { Text(text) },
         confirmButton = { TextButton(onClick = { openedLink = "" }) { Text("بستن") } })
 }
+
+/** 50: fetch a Telegram post's file through the download server into the phone's Download folder. */
+@Composable
+fun TelegramDownload(token: String, postUrl: String) {
+    val match = Regex("""t\.me/([A-Za-z0-9_]+)/(\d+)""").find(postUrl) ?: return
+    val (channel, number) = match.destructured
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun say(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+    TextButton(onClick = { scope.launch {
+        val server = api("", "/api/version")?.optString("dl").orEmpty().trimEnd('/')
+        if (!server.startsWith("https://")) { say("سرور دانلود هنوز تنظیم نشده"); return@launch }
+        try {
+            val name = "${channel}_$number"
+            val request = android.app.DownloadManager.Request(android.net.Uri.parse("$server/file/$channel/$number"))
+                .addRequestHeader("Authorization", "Bearer $token")
+                .setTitle(name)
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            // Ask the server for the real file name first, so the saved file keeps its extension.
+            val real = withContext(Dispatchers.IO) {
+                val head = java.net.URL("$server/file/$channel/$number").openConnection() as java.net.HttpURLConnection
+                head.requestMethod = "HEAD"; head.setRequestProperty("Authorization", "Bearer $token")
+                head.connectTimeout = 15000; head.readTimeout = 20000
+                check(head.responseCode == 200)
+                head.getHeaderField("Content-Disposition")?.substringAfter("UTF-8''", "").also { head.disconnect() }
+            }?.let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8").replace('/', '_') }?.ifBlank { null } ?: name
+            if (android.os.Build.VERSION.SDK_INT >= 29) request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, real)
+            else request.setDestinationInExternalFilesDir(context, android.os.Environment.DIRECTORY_DOWNLOADS, real)
+            (context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(request)
+            say("دانلود شروع شد")
+        } catch (e: Exception) {
+            say("فایلی پیدا نشد یا دانلود شروع نشد")
+        }
+    } }) { Text("⬇ فایل", color = Accent, fontSize = 12.sp) }
+}

@@ -244,6 +244,7 @@ fun ContactSheet(avatar: String, name: String, handle: String, bio: String, clos
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             ProfileHeader(avatar, name, handle)
+            ProfilePhotos(handle, false)
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(Icons.Default.Chat, "پیام", close)
                 QuickAction(Icons.Default.ContentCopy, "کپی شناسه") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(handle.filter { it != '\u2066' && it != '\u2069' })) }

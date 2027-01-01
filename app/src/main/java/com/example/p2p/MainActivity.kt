@@ -746,6 +746,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                     if (settings) SettingsSheet({ settings = false }, onLogout)
                     val clipboard = LocalClipboardManager.current
                     ProfileHeader(avatarUrl, profileName, shownHandle(handle)) { AvatarPicker(token) { avatarUrl = it } }
+                    ProfilePhotos(handle, true)
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         QuickAction(Icons.Default.Edit, "ویرایش") { editing = !editing }
                         QuickAction(Icons.Default.Bookmark, "ذخیره‌ها") { onOpenChat(handle) }
@@ -949,6 +950,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             Row {
                                 TextButton(onClick = { sendTo(cleanHandle(handle)) }) { Text("🔖 ذخیره", color = Accent, fontSize = 12.sp) }
                                 TextButton(onClick = { forwarding = true }) { Text("↪ فوروارد", color = Accent, fontSize = 12.sp) }
+                                TelegramDownload(token, post.optString("url"))
                             }
                             if (forwarding) ForwardDialog(token, handle, onClose = { forwarding = false }) { forwarding = false; sendTo(it) }
                             if (post.optString("url").isNotBlank()) Text(post.optString("url"), color = Accent, fontSize = 12.sp)
