@@ -47,6 +47,7 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         NoAddSwitch(sessionToken)
         Sessions(sessionToken)
         Accounts()
+        QrApprove(sessionToken)
         SecondPassword(sessionToken)
         BackupCodes(sessionToken)
         DownloadsCleaner()

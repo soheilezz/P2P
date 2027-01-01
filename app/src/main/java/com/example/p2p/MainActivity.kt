@@ -329,7 +329,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Text(message, color = Accent)
-        if (!registerMode) ForgotPassword()
+        if (!registerMode) { ForgotPassword(); QrLogin(onAuthenticated) }
         TextButton(onClick = { registerMode = !registerMode; message = "" }) {
             Text(if (registerMode) "قبلاً حساب ساخته‌اید؟ ورود" else "حساب ندارید؟ ثبت‌نام کنید", color = Accent)
         }
@@ -798,8 +798,11 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
                 Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
+                var topic by remember(activeKind, activeId) { mutableStateOf("") }
+                if (isGroup) TopicBar(activePosts.map { it.optString("body") }, topic) { topic = it; detailInput = if (it.isEmpty()) "" else "#$it " }
+                LaunchedEffect(topic, detailInput.isEmpty()) { if (topic.isNotEmpty() && detailInput.isEmpty()) detailInput = "#$topic " }
                 voiceOrder = voiceUrls(activePosts.map { it.optString("body") })
-                RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
+                RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, if (topic.isEmpty()) activePosts else activePosts.filter { it.optString("body").startsWith("#$topic ") },
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
                     roomName = activeTitle, target = target,
                     allowForward = isGroup || !channelInfo.optBoolean("no_forward"),
@@ -1612,6 +1615,17 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
                 Text(file.second, fontSize = 14.sp, maxLines = 1)
                 val image = remember(file) { if (file.third.startsWith("image/")) android.graphics.BitmapFactory.decodeByteArray(file.first, 0, file.first.size) else null }
                 if (image != null) Image(image.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 300.dp))
+                var editing by remember { mutableStateOf(false) }
+                var working by remember { mutableStateOf(false) }
+                val host = androidx.compose.ui.platform.LocalContext.current
+                if (image != null && file.third != "image/gif") TextButton(onClick = { editing = true }) { Text("✏️ برش و نقاشی") }
+                if (editing) ImageEditor(file.first, { editing = false }) { editing = false; pending = Triple(it, file.second, "image/jpeg") }
+                if (file.third.startsWith("video/")) TextButton(enabled = !working, onClick = { working = true; scope.launch {
+                    val small = runCatching { compressVideo(host, file.first) }.getOrNull()
+                    working = false
+                    if (small != null && small.size < file.first.size && pending === file) pending = Triple(small, "video.mp4", "video/mp4")
+                    else toast("فشرده‌سازی کمکی نکرد")
+                } }) { Text(if (working) "در حال فشرده‌سازی…" else "🗜 فشرده‌سازی (۷۲۰p)") }
                 Text("${file.first.size / 1024} KB", color = GrayText, fontSize = 12.sp)
                 OutlinedTextField(caption, { caption = it }, placeholder = { Text("توضیح اضافه کنید...") })
             Button(onClick = {
@@ -2220,7 +2234,8 @@ private fun CameraButton(done: (ByteArray, String, String) -> Unit) {
     val video = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CaptureVideo()) { ok ->
         if (ok) done(file.readBytes(), "camera.mp4", "video/mp4")
     }
-    IconButton(onClick = { ask = true }) { Icon(Icons.Default.PhotoCamera, "دوربین", tint = Accent) }
+    val allow = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { if (it) ask = true }
+    IconButton(onClick = { allow.launch(android.Manifest.permission.CAMERA) }) { Icon(Icons.Default.PhotoCamera, "دوربین", tint = Accent) }
     if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("دوربین") },
         confirmButton = { TextButton(onClick = { ask = false; runCatching { photo.launch(uri) } }) { Text("عکس") } },
         dismissButton = { TextButton(onClick = { ask = false; runCatching { video.launch(uri) } }) { Text("ویدیو") } })
