@@ -166,8 +166,14 @@ private var jumpTo by mutableStateOf<Pair<Int, Long>?>(null)
 private var profileOf by mutableStateOf<String?>(null)
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        openedLink = intent.dataString ?: ""
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedLink = intent?.dataString ?: ""
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
         val ui = getSharedPreferences("ui", 0)
         Accent = ACCENTS[ui.getInt("accent", 0)].second
@@ -220,13 +226,23 @@ class MainActivity : ComponentActivity() {
                         token = t; name = n; handle = h
                         prefs.edit().putString("token", t).putString("name", n).putString("handle", h).apply()
                     }
-                } else if (selectedChat.isNotBlank() && jumpTo == null) {
+                } else if (selectedChat.isNotBlank() && jumpTo == null && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 720) {
                     ChatScreen(token, handle, selectedChat) { selectedChat = "" }
                 } else {
+                    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
+                    LinkedPost(token)
+                    Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(0.42f)) {
                     HomeScreen(name, handle, token, onOpenChat = { selectedChat = cleanHandle(it) },
                         onProfileName = { name = it }, onLogout = {
                             prefs.edit().clear().apply(); token = ""; name = ""; handle = ""; selectedChat = ""
                         })
+                    }
+                    if (wide) Box(Modifier.weight(0.58f)) {
+                        if (selectedChat.isNotBlank() && jumpTo == null) androidx.compose.runtime.key(selectedChat) { ChatScreen(token, handle, selectedChat) { selectedChat = "" } }
+                        else Text("یک گفتگو را انتخاب کنید", Modifier.align(Alignment.Center), color = GrayText)
+                    }
+                    }
                 }
                 if (jumpTo != null) LaunchedEffect(jumpTo) { selectedChat = "" }
                 profileOf?.let { person ->
@@ -805,7 +821,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (isGroup || "post" in perms) {
                     GroupGate(if (isGroup) activeId else 0) {
                     Column {
-                    PollButton { detailInput = it; sendDetail() }
+                    Row { PollButton { detailInput = it; sendDetail() }; StickerButton { detailInput = it; sendDetail() } }
                     if (!isGroup && detailInput.isNotBlank()) ScheduleButton(token, JSONObject().put("channel", activeId), detailInput) { detailInput = "" }
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
@@ -1230,6 +1246,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
             TimerButton(token, cleanHandle(otherHandle))
             OnceButton()
+            StickerButton { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
             if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
             TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
         }
@@ -1835,7 +1852,7 @@ private fun RoomMessages(
                                 val plain = body.replaceFirst(replyPattern, "")
                                 forwarding = if (forwardPattern.containsMatchIn(plain)) plain else "[[fwd:" + roomName.replace("]", " ").replace("~", " ") + (if (kind == "channel") "~$roomId~$id" else "") + "]]\n" + plain
                                 menuFor = 0L }),
-                            edit = if (mine || (kind == "channel" && canManage)) ({ editPost = post; menuFor = 0L }) else null, save = { SaveItems(body) { menuFor = 0L }; if (kind == "group" && mine) SeenBy(token, roomId, post.optLong("id")) },
+                            edit = if (mine || (kind == "channel" && canManage)) ({ editPost = post; menuFor = 0L }) else null, save = { SaveItems(body) { menuFor = 0L }; if (kind == "channel") { val host = androidx.compose.ui.platform.LocalContext.current; DropdownMenuItem(text = { Text("اشتراک لینک پست") }, onClick = { menuFor = 0L; sharePost(host, roomId, post.optLong("id")) }) }; if (kind == "group" && mine) SeenBy(token, roomId, post.optLong("id")) },
                             deleteMine = { menuFor = 0L; delete(id, false) },
                             deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null,
                             react = { addReaction(id, it); menuFor = 0L },
@@ -1900,6 +1917,16 @@ private fun MessageBody(raw: String) {
     val once = onceMarker.find(raw)
     if (once != null) {
         OnceView(once.groupValues[1])
+        return
+    }
+    val gif = gifMarker.find(raw)
+    if (gif != null) {
+        GifView(gif.groupValues[1])
+        DownloadButton(raw)
+        return
+    }
+    if (raw.startsWith("🧩") && raw.length <= 10) {
+        Text(raw.removePrefix("🧩"), fontSize = 64.sp)
         return
     }
     LinkPreview(raw)

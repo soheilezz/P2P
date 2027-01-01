@@ -1,5 +1,6 @@
 package com.example.p2p
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -548,4 +549,59 @@ fun AdminRights(token: String, group: Int) {
         val ok = api(token, "/api/admin-perms", JSONObject().put("group", group).put("handle", handle).put("members", members).put("delete", delete)) != null
         android.widget.Toast.makeText(context, if (ok) "ذخیره شد" else "فقط مالک، برای یک مدیر", android.widget.Toast.LENGTH_SHORT).show()
     } }) { Text("ذخیره دسترسی") }
+}
+
+/** 60: large emoji stickers, sent as ordinary messages. */
+@Composable
+fun StickerButton(onSend: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("😀 استیکر", color = Accent, fontSize = 12.sp) }
+    val stickers = "😀 😂 🥰 😎 🤔 😭 😡 🥳 👍 👎 👏 🙏 ❤️ 💔 🔥 🎉 🌹 🐱 🐶 🍕 ☕ ⚽ 🚀 💯".split(" ")
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("استیکر") },
+        text = { Column { stickers.chunked(6).forEach { row -> Row { row.forEach { sticker ->
+            Text(sticker, Modifier.weight(1f).clickable { open = false; onSend("🧩" + sticker) }.padding(6.dp), fontSize = 26.sp)
+        } } } } },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+}
+
+val gifMarker = Regex("""\[\[media:([a-f0-9-]{36})\|image\|[^\]|]*\.(gif|GIF)\]\]""")
+
+/** 60: animated GIF (Android 9 and newer; older phones see the still picture). */
+@Composable
+fun GifView(id: String) {
+    var drawable by remember(id) { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
+    LaunchedEffect(id) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) drawable = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = java.net.URL("$SERVER_URL/media/$id").readBytes()
+                android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)))
+            }.getOrNull()
+        }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(factory = { android.widget.ImageView(it).apply { adjustViewBounds = true } },
+        modifier = Modifier.size(220.dp), update = { view ->
+            view.setImageDrawable(drawable)
+            if (android.os.Build.VERSION.SDK_INT >= 28) (drawable as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+        })
+}
+
+/** 43: a link to one channel post. */
+var openedLink by mutableStateOf("")
+
+fun sharePost(context: android.content.Context, channel: Int, post: Long) {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(android.content.Intent.EXTRA_TEXT, "$SERVER_URL/p/$channel/$post")
+    context.startActivity(android.content.Intent.createChooser(send, "اشتراک لینک پست"))
+}
+
+@Composable
+fun LinkedPost(token: String) {
+    val match = Regex("""^p2p://post/(\d+)/(\d+)$""").find(openedLink) ?: return
+    val (channel, post) = match.destructured
+    var text by remember(openedLink) { mutableStateOf("در حال دریافت…") }
+    LaunchedEffect(openedLink, token) {
+        text = api(token, "/api/post?channel=$channel&post=$post")?.optString("text") ?: "برای دیدن این پست اول باید عضو کانال باشی."
+    }
+    AlertDialog(onDismissRequest = { openedLink = "" }, title = { Text("پست کانال") }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = { openedLink = "" }) { Text("بستن") } })
 }
