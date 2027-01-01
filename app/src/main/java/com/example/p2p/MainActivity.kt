@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl,
                     androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale * textScale)) {
                 Box(Modifier.fillMaxSize().background(DarkBackground).safeDrawingPadding()) {
+                VersionNotice()
                 var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
                     sessionToken = token
                     val app = androidx.compose.ui.platform.LocalContext.current

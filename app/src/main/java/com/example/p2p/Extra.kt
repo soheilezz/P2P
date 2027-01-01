@@ -289,3 +289,54 @@ fun ShareButtons(onSend: (String) -> Unit) {
             }) { Text("ارسال") } })
     }
 }
+
+/** 75: the server says which version is newest. */
+@Composable
+fun VersionNotice() {
+    val context = LocalContext.current
+    var url by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0).let {
+            @Suppress("DEPRECATION") it.versionCode }
+        api("", "/api/version")?.let { if (it.optInt("code") > installed) url = it.optString("url") }
+    }
+    if (url.isNotBlank()) AlertDialog(onDismissRequest = { url = "" }, title = { Text("نسخه جدید آمد") }, text = { Text("برای دریافت امکانات تازه برنامه را به‌روز کن.") },
+        confirmButton = { TextButton(onClick = { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }) { Text("دانلود") } },
+        dismissButton = { TextButton(onClick = { url = "" }) { Text("بعداً") } })
+}
+
+/** 7 */
+@Composable
+fun PrivacySwitches(token: String) {
+    var data by remember { mutableStateOf(JSONObject()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { api(token, "/api/visibility")?.let { data = it } }
+    listOf("hide_seen" to "مخفی کردن آخرین بازدید و آنلاین بودن", "hide_photo" to "مخفی کردن عکس پروفایل در چت خصوصی").forEach { (key, name) ->
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f))
+            Switch(data.optBoolean(key), { on -> scope.launch { api(token, "/api/visibility", JSONObject().put("key", key).put("on", on))?.let { data = it } } })
+        }
+    }
+}
+
+/** 81: visible only to the account named in the server's ADMIN_HANDLE secret. */
+@Composable
+fun AdminPanel(token: String) {
+    var data by remember { mutableStateOf<JSONObject?>(null) }
+    var open by remember { mutableStateOf(false) }
+    var handle by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(open) { api(token, "/api/admin")?.let { data = it } }
+    val info = data ?: return
+    TextButton(onClick = { open = true }) { Text("🛡 پنل مدیریت") }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("مدیریت — ${info.optInt("users")} کاربر") },
+        text = { Column {
+            OutlinedTextField(handle, { handle = it }, label = { Text("شناسه کاربر") })
+            Row { listOf("مسدود" to true, "رفع مسدودی" to false).forEach { (name, on) ->
+                TextButton(onClick = { scope.launch { api(token, "/api/admin", JSONObject().put("handle", handle).put("suspend", on))?.let { data = it; handle = "" } } }) { Text(name) }
+            } }
+            val lines = info.optJSONArray("lines")
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 300.dp)) { items(lines?.length() ?: 0) { Text(lines!!.getString(it), fontSize = 12.sp) } }
+        } },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+}
