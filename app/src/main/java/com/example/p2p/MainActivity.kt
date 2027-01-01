@@ -755,7 +755,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             } else {
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
-                RulesBar(token, activeKind, activeId)
+                Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
                 RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
                     roomName = activeTitle, target = target,
@@ -778,6 +778,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (isGroup || "post" in perms) {
                     GroupGate(if (isGroup) activeId else 0) {
                     Column {
+                    PollButton { detailInput = it; sendDetail() }
                     if (!isGroup && detailInput.isNotBlank()) ScheduleButton(token, JSONObject().put("channel", activeId), detailInput) { detailInput = "" }
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
@@ -1761,7 +1762,7 @@ private fun RoomMessages(
                             .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
                             .combinedClickable(onClick = {}, onLongClick = { menuFor = id }).padding(12.dp)) {
                             Text(name, color = Accent, fontSize = 12.sp)
-                            MessageBody(body)
+                            if (body.startsWith("📊 ")) PollView(token, kind, post.optLong("id"), body) else MessageBody(body)
                 ReactionRow(reacted[id] ?: post.optJSONArray("reactions")) { addReaction(id, it) }
                             Text((if (kind == "channel") "👁 ${post.optInt("views")}  " else "") + clockText(post.optString("created_at")), color = GrayText, fontSize = 10.sp)
                         }

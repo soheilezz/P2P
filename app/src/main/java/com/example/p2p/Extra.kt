@@ -93,3 +93,84 @@ fun SeenBy(token: String, room: Int, message: Long) {
     names?.let { AlertDialog(onDismissRequest = { names = null }, title = { Text("دیده‌شده توسط") }, text = { Text(it) },
         confirmButton = { TextButton(onClick = { names = null }) { Text("بستن") } }) }
 }
+
+/** 27, 41: a poll is an ordinary message: "📊 question" then one option per line. */
+@Composable
+fun PollButton(onSend: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var question by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf("") }
+    TextButton(onClick = { open = true }) { Text("📊 نظرسنجی", color = Accent, fontSize = 12.sp) }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("نظرسنجی تازه") },
+        text = { Column {
+            OutlinedTextField(question, { question = it.take(200) }, label = { Text("سؤال") })
+            OutlinedTextField(options, { options = it.take(600) }, label = { Text("گزینه‌ها، هر کدام در یک خط") }, minLines = 3)
+        } },
+        confirmButton = { TextButton(onClick = {
+            val lines = options.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+            if (question.isNotBlank() && lines.size >= 2) {
+                onSend("📊 " + question.trim().replace("\n", " ") + "\n" + lines.joinToString("\n"))
+                open = false; question = ""; options = ""
+            }
+        }) { Text("ارسال") } })
+}
+
+@Composable
+fun PollView(token: String, kind: String, id: Long, body: String) {
+    var votes by remember(id) { mutableStateOf<JSONObject?>(null) }
+    var mine by remember(id) { mutableIntStateOf(-1) }
+    val scope = rememberCoroutineScope()
+    fun show(r: JSONObject?) { if (r != null) { votes = r.optJSONObject("votes"); mine = r.optInt("mine", -1) } }
+    LaunchedEffect(id) { while (true) { show(api(token, "/api/poll?kind=$kind&id=$id")); kotlinx.coroutines.delay(15000) } }
+    val lines = body.lines()
+    Column {
+        Text(lines.first())
+        lines.drop(1).forEachIndexed { index, option ->
+            TextButton(onClick = { scope.launch { show(api(token, "/api/poll", JSONObject().put("kind", kind).put("id", id).put("choice", index))) } }) {
+                Text((if (mine == index) "● " else "○ ") + option + "  (" + (votes?.optInt(index.toString()) ?: 0) + ")", color = androidx.compose.ui.graphics.Color.White)
+            }
+        }
+    }
+}
+
+/** 32, 33, 40: manager tools and channel statistics. */
+@Composable
+fun RoomTools(token: String, kind: String, id: Int) {
+    var info by remember(kind, id) { mutableStateOf<JSONObject?>(null) }
+    var open by remember(kind, id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(kind, id, open) { api(token, "/api/room-tools?kind=$kind&id=$id")?.let { info = it } }
+    val data = info ?: return
+    if (!data.optBoolean("manager")) return
+    TextButton(onClick = { open = true }) { Text("🛠 مدیریت و آمار", color = Accent, fontSize = 12.sp) }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("مدیریت و آمار") },
+        text = { androidx.compose.foundation.lazy.LazyColumn {
+            item {
+                Text("اعضا: ${data.optInt("members")}   پیام‌ها: ${data.optInt("posts")}" + if (kind == "channel") "   بازدیدها: ${data.optInt("views")}" else "")
+                listOf("no_photo" to "ممنوعیت عکس و ویدیو", "no_voice" to "ممنوعیت ویس", "no_link" to "ممنوعیت لینک").forEach { (key, name) ->
+                    if (kind == "group") Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(name, Modifier.weight(1f))
+                        Switch(data.optBoolean(key), { on -> scope.launch {
+                            api(token, "/api/room-tools", JSONObject().put("kind", kind).put("id", id).put("key", key).put("on", on))?.let { info = it }
+                        } })
+                    }
+                }
+                Text("گزارش کارهای مدیران")
+            }
+            val log = data.optJSONArray("log")
+            items(log?.length() ?: 0) { Text(log!!.getString(it), fontSize = 12.sp) }
+        } },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
+}
+
+/** 8 */
+@Composable
+fun NoAddSwitch(token: String) {
+    var on by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { api(token, "/api/no-add")?.let { on = it.optBoolean("on") } }
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("کسی مرا مستقیم به گروه یا کانال اضافه نکند", Modifier.weight(1f))
+        Switch(on, { value -> scope.launch { api(token, "/api/no-add", JSONObject().put("on", value))?.let { on = it.optBoolean("on") } } })
+    }
+}
