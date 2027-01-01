@@ -22,11 +22,11 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import kotlin.math.*
 
-private val Purple = Color(0xFF8B5CF6)
-private val Soft = Color(0xFFA78BFA)
-private val Panel = Color(0xFF12102B)
-private val Chip = Color(0xFF1A1638)
-private val Night = Color(0xFF07071A)
+private val Purple: Color get() = themed(0xFF8B5CF6)
+private val Soft: Color get() = themed(0xFFA78BFA)
+private val Panel: Color get() = themed(0xFF12102B)
+private val Chip: Color get() = themed(0xFF1A1638)
+private val Night: Color get() = themed(0xFF07071A)
 
 private val tabs = listOf("چت‌ها" to Icons.Default.Forum, "گروه‌ها" to Icons.Default.Groups,
     "کانال‌ها" to Icons.Default.Campaign, "تلگرام" to Icons.Default.Send, "پروفایل" to Icons.Default.Person)
@@ -73,7 +73,7 @@ fun NotchBar(tab: String, onLogout: () -> Unit, onTab: (String) -> Unit) {
                 Column(Modifier.offset(x = cell * i, y = 34.dp).width(cell).height(56.dp).combinedClickable(onClick = { onTab(label) }, onLongClick = { wheel = hold(tabs.lastIndex - i) }),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     if (label == tab) Text(label, color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 22.dp))
-                    else Icon(icon, label, tint = Color(0xFF9D97C4))
+                    else Icon(icon, label, tint = themed(0xFF9D97C4))
                 }
             }
             Box(Modifier.offset(x = cell * (position + .5f) - 26.dp).size(52.dp).clip(CircleShape).background(Purple)
@@ -122,9 +122,9 @@ private fun Modifier.graphicsLayerCompat(angle: Float, fade: Float) = this.rotat
 fun AttachSheet(close: () -> Unit, pick: (String) -> Unit) = ModalBottomSheet(close, containerColor = Panel) {
     Row(Modifier.fillMaxWidth().padding(bottom = 28.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         Tile(Icons.Default.Image, "گالری", Purple) { pick("image/*") }
-        Tile(Icons.Default.Videocam, "ویدیو", Color(0xFFD9468F)) { pick("video/*") }
-        Tile(Icons.Default.Description, "فایل", Color(0xFF3B82F6)) { pick("*/*") }
-        Tile(Icons.Default.MusicNote, "موسیقی", Color(0xFFE08A3C)) { pick("audio/*") }
+        Tile(Icons.Default.Videocam, "ویدیو", themed(0xFFD9468F)) { pick("video/*") }
+        Tile(Icons.Default.Description, "فایل", themed(0xFF3B82F6)) { pick("*/*") }
+        Tile(Icons.Default.MusicNote, "موسیقی", themed(0xFFE08A3C)) { pick("audio/*") }
     }
 }
 
@@ -139,7 +139,7 @@ private fun Tile(icon: ImageVector, label: String, color: Color, click: () -> Un
 fun RecordingBubble(levels: List<Float>, seconds: Int, cancelling: Boolean) {
     val above = with(androidx.compose.ui.platform.LocalDensity.current) { 80.dp.roundToPx() }
     Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, -above)) {
-        Column(Modifier.background(if (cancelling) Color(0xFF2A1022) else Chip, RoundedCornerShape(24.dp)).padding(14.dp),
+        Column(Modifier.background(if (cancelling) themed(0xFF2A1022) else Chip, RoundedCornerShape(24.dp)).padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.height(32.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 levels.forEach { Box(Modifier.size(3.dp, (4 + 28 * it).dp).background(Soft, CircleShape)) }
@@ -169,8 +169,8 @@ fun MessageSheet(
         save()
         pinIt?.let { DropdownMenuItem(text = { Text("📌 سنجاق کردن") }, onClick = it) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        DropdownMenuItem(text = { Text("حذف برای من", color = Color(0xFFFF7B93)) }, onClick = deleteMine)
-        deleteAll?.let { DropdownMenuItem(text = { Text("حذف برای همه", color = Color(0xFFFF7B93)) }, onClick = it) }
+        DropdownMenuItem(text = { Text("حذف برای من", color = themed(0xFFFF7B93)) }, onClick = deleteMine)
+        deleteAll?.let { DropdownMenuItem(text = { Text("حذف برای همه", color = themed(0xFFFF7B93)) }, onClick = it) }
     }
 }
 
@@ -188,7 +188,7 @@ fun ListRow(title: String, sub: String, avatar: String, menu: () -> Unit, click:
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1)
-            if (sub.isNotBlank()) Text(sub, color = Color(0xFF9D97C4), fontSize = 12.sp, maxLines = 1)
+            if (sub.isNotBlank()) Text(sub, color = themed(0xFF9D97C4), fontSize = 12.sp, maxLines = 1)
         }
         IconButton(onClick = menu) { Icon(Icons.Default.MoreVert, "گزینه‌ها", tint = Soft) }
     }
@@ -208,7 +208,7 @@ fun ProfileHeader(avatar: String, name: String, handle: String, badge: @Composab
 @Composable
 fun AboutCard(bio: String) {
     if (bio.isNotBlank()) Column(Modifier.fillMaxWidth().background(Chip, RoundedCornerShape(20.dp)).padding(16.dp)) {
-        Text("درباره", color = Color(0xFF9D97C4), fontSize = 12.sp)
+        Text("درباره", color = themed(0xFF9D97C4), fontSize = 12.sp)
         Text(bio, color = Color.White, fontSize = 14.sp)
     }
 }

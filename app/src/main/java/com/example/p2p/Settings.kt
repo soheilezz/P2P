@@ -25,7 +25,7 @@ private fun Toggle(key: String, label: String) {
 }
 
 @Composable
-fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(close, containerColor = Color(0xFF12102B)) {
+fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(close, containerColor = themed(0xFF12102B)) {
     val context = LocalContext.current
     fun size() = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1024
     var cache by remember { mutableLongStateOf(size()) }
@@ -47,6 +47,8 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         NoAddSwitch(sessionToken)
         Sessions(sessionToken)
         Accounts()
+        val look = context.getSharedPreferences("ui", 0)
+        TextButton(onClick = { lightMode = !lightMode; look.edit().putBoolean("light", lightMode).apply() }) { Text(if (lightMode) "🌙 حالت تیره" else "☀️ حالت روشن") }
         QrApprove(sessionToken)
         SecondPassword(sessionToken)
         BackupCodes(sessionToken)
@@ -56,8 +58,8 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {
             Text("پاک کردن حافظه موقت ($cache KB)")
         }
-        TextButton(onClick = { confirm = true }) { Text("خروج از حساب", color = Color(0xFFFF7B93)) }
-        Text("P2P نسخه " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = Color(0xFF9D97C4), fontSize = 12.sp)
+        TextButton(onClick = { confirm = true }) { Text("خروج از حساب", color = themed(0xFFFF7B93)) }
+        Text("P2P نسخه " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = themed(0xFF9D97C4), fontSize = 12.sp)
     }
     if (confirm) LogoutDialog({ confirm = false }, logout)
 }

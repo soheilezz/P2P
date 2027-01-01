@@ -129,7 +129,7 @@ fun PollView(token: String, kind: String, id: Long, body: String) {
         Text(lines.first())
         lines.drop(1).forEachIndexed { index, option ->
             TextButton(onClick = { scope.launch { show(api(token, "/api/poll", JSONObject().put("kind", kind).put("id", id).put("choice", index))) } }) {
-                Text((if (mine == index) "● " else "○ ") + option + "  (" + (votes?.optInt(index.toString()) ?: 0) + ")", color = androidx.compose.ui.graphics.Color.White)
+                Text((if (mine == index) "● " else "○ ") + option + "  (" + (votes?.optInt(index.toString()) ?: 0) + ")", color = themed(0xFFF1EEFF))
             }
         }
     }
@@ -520,7 +520,7 @@ fun OnceView(id: String) {
         // The server deletes the photo before it is shown, and only for the recipient.
         if (loaded != null && api(sessionToken, "/api/view-once", JSONObject().put("id", id)) != null) picture = loaded
         else android.widget.Toast.makeText(context, "فقط گیرنده، و فقط یک بار، می‌تواند ببیند", android.widget.Toast.LENGTH_SHORT).show()
-    } }) { Text("👁 مشاهده‌ی یک‌بار", color = androidx.compose.ui.graphics.Color.White) }
+    } }) { Text("👁 مشاهده‌ی یک‌بار", color = themed(0xFFF1EEFF)) }
     picture?.let { bitmap ->
         androidx.compose.ui.window.Dialog(onDismissRequest = { picture = null },
             properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {

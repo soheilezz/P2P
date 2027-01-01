@@ -37,7 +37,7 @@ fun ReactionRow(items: JSONArray?, tap: (String) -> Unit) {
         for (i in 0 until items.length()) {
             val r = items.getJSONObject(i)
             Text("${r.optString("e")} ${r.optInt("n")}", color = Color.White, fontSize = 13.sp,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (r.optBoolean("mine")) Color(0xFF8B5CF6) else Color(0x44FFFFFF))
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (r.optBoolean("mine")) themed(0xFF8B5CF6) else Color(0x44FFFFFF))
                     .clickable { tap(r.optString("e")) }.padding(horizontal = 8.dp, vertical = 3.dp))
         }
     }
@@ -122,7 +122,7 @@ fun GroupGate(groupId: Int, content: @Composable () -> Unit) {
         }
     }
     if (reason.isBlank()) content()
-    else Text("🔇 $reason", color = Color(0xFFFF9BAE), modifier = Modifier.fillMaxWidth().background(Color(0xFF12102B)).padding(18.dp))
+    else Text("🔇 $reason", color = themed(0xFFFF9BAE), modifier = Modifier.fillMaxWidth().background(themed(0xFF12102B)).padding(18.dp))
 }
 
 private var pinVersion by mutableIntStateOf(0)
@@ -150,7 +150,7 @@ fun PinBar(query: String) {
     }
     if (text.isBlank()) return
     val shown = text.replace(Regex("^\\[\\[(re|fwd):[^\\]]*\\]\\]\\n?"), "").replace(Regex("\\[\\[media:[^\\]]*\\]\\]"), "📎 فایل")
-    Row(Modifier.fillMaxWidth().background(Color(0xFF1A1638)).clickable { open = true }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(themed(0xFF1A1638)).clickable { open = true }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("📌 $shown", color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
         if (can) TextButton({ pin(context, scope, query, 0) }) { Text("✕") }
     }

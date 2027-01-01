@@ -81,7 +81,7 @@ fun MoreSettings(logout: () -> Unit) {
     }
     TextButton(onClick = { password = true }) { Text("تغییر رمز عبور") }
     TextButton(onClick = { run { call("/api/logout-others", JSONObject()); toast(context, "دستگاه‌های دیگر خارج شدند") } }) { Text("خروج از دستگاه‌های دیگر") }
-    TextButton(onClick = { removing = true }) { Text("حذف حساب", color = Color(0xFFFF7B93)) }
+    TextButton(onClick = { removing = true }) { Text("حذف حساب", color = themed(0xFFFF7B93)) }
     if (removing) {
         var confirm by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { removing = false }, title = { Text("حذف همیشگی حساب؟") },
@@ -133,7 +133,7 @@ fun GroupSettings(id: Int, close: () -> Unit, photo: suspend (ByteArray, String)
             call("/api/groups/$id/update", JSONObject().put("photo", media)); load(); toast(context, "عکس گروه عوض شد")
         }
     }
-    ModalBottomSheet(close, containerColor = Color(0xFF12102B)) {
+    ModalBottomSheet(close, containerColor = themed(0xFF12102B)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
             val data = info
             if (data == null) CircularProgressIndicator()
@@ -172,7 +172,7 @@ fun JoinGroup(onJoined: () -> Unit) {
 
 @Composable
 fun PlayBadge() = Box(Modifier.size(64.dp).background(Color(0x668B5CF6), CircleShape), contentAlignment = Alignment.Center) {
-    Box(Modifier.size(48.dp).background(Color(0xFF8B5CF6), CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(48.dp).background(themed(0xFF8B5CF6), CircleShape), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.PlayArrow, "پخش", tint = Color.White, modifier = Modifier.size(32.dp))
     }
 }
@@ -224,7 +224,7 @@ fun DownloadButton(save: () -> Unit) {
     IconButton({ if (state != 1) { state = 1; save() } }) {
         androidx.compose.animation.Crossfade(state, label = "download") {
             if (it == 1) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            else Icon(if (it == 2) Icons.Default.CheckCircle else Icons.Default.Download, "دانلود", tint = Color(0xFFA78BFA))
+            else Icon(if (it == 2) Icons.Default.CheckCircle else Icons.Default.Download, "دانلود", tint = themed(0xFFA78BFA))
         }
     }
 }

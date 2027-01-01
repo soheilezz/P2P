@@ -73,11 +73,11 @@ import java.net.URLEncoder
 import android.graphics.BitmapFactory
 
 internal const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
-private val DarkBackground = Color(0xFF07071A)
-private val CardBackground = Color(0xFF12102B)
+private val DarkBackground: Color get() = themed(0xFF07071A)
+private val CardBackground: Color get() = themed(0xFF12102B)
 internal var Accent by mutableStateOf(Color(0xFF8B5CF6))
-private val TextWhite = Color(0xFFF1EEFF)
-private val GrayText = Color(0xFF9D97C4)
+private val TextWhite: Color get() = themed(0xFFF1EEFF)
+private val GrayText: Color get() = themed(0xFF9D97C4)
 
 private fun cleanHandle(value: String) = value.trim().lowercase().removePrefix("@").trim()
 private fun shownHandle(value: String) = "\u2066@" + cleanHandle(value) + "\u2069"
@@ -101,6 +101,7 @@ private fun RemoveDialog(token: String, title: String, actions: List<Pair<String
 }
 
 internal fun apiRequest(path: String, method: String = "GET", token: String? = null, body: JSONObject? = null): JSONObject {
+    @Suppress("NAME_SHADOWING") val body = if (method == "POST") E2e.outgoing(path, body) else body
     val c = URL("$SERVER_URL$path").openConnection() as HttpURLConnection
     try {
         c.requestMethod = method
@@ -135,7 +136,7 @@ fun RemoteAvatar(url: String, label: String, size: Dp = 42.dp) {
     if (bitmap != null) {
         Image(bitmap = bitmap!!, contentDescription = label, modifier = Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
     } else {
-        Box(Modifier.size(size).background(Color(0xFF3B2A8C), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).background(themed(0xFF3B2A8C), CircleShape), contentAlignment = Alignment.Center) {
             Text(label.trim().take(1).ifBlank { "?" }, color = Color.White, fontSize = 16.sp)
         }
     }
@@ -147,7 +148,7 @@ data class ChatMessage(val id: Long, val from: String, val body: String, val cre
     val edited: Boolean = false, val deleted: Boolean = false, val replyBody: String = "", val forwardedFrom: String = "",
     val reactions: String = "[]")
 
-private val Online = Color(0xFF22D36B)
+private val Online: Color get() = themed(0xFF22D36B)
 
 /** Server times are UTC; shown in the phone's own zone. */
 private fun clockText(iso: String): String = runCatching {
@@ -177,6 +178,8 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("p2p_profile", MODE_PRIVATE)
         val ui = getSharedPreferences("ui", 0)
         Accent = ACCENTS[ui.getInt("accent", 0)].second
+        lightMode = ui.getBoolean("light", false)
+        E2e.app = applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             ui.edit().putString("crash", e.stackTraceToString().take(4000)).commit()
@@ -188,13 +191,13 @@ class MainActivity : ComponentActivity() {
             runCatching { apiRequest("/api/crash", "POST", session, JSONObject().put("text", crash)); ui.edit().remove("crash").apply() }
         }.start()
         setContent {
-            MaterialTheme(typography = vazir(), colorScheme = darkColorScheme(
-                primary = Accent, onPrimary = Color(0xFFFFFFFF),
-                secondaryContainer = Color(0xFF2A1F5C), onSecondaryContainer = Accent,
+            MaterialTheme(typography = vazir(), colorScheme = if (lightMode) lightColorScheme(primary = Accent) else darkColorScheme(
+                primary = Accent, onPrimary = themed(0xFFFFFFFF),
+                secondaryContainer = themed(0xFF2A1F5C), onSecondaryContainer = Accent,
                 surfaceContainer = CardBackground, surfaceContainerHigh = CardBackground,
                 background = DarkBackground, onBackground = TextWhite,
                 surface = CardBackground, onSurface = TextWhite,
-                surfaceVariant = Color(0xFF1D1940), onSurfaceVariant = TextWhite
+                surfaceVariant = themed(0xFF1D1940), onSurfaceVariant = TextWhite
             ), shapes = Shapes(
                 extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(12.dp),
                 medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp)
@@ -210,6 +213,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(token) {
                         app.getSharedPreferences("ui", 0).edit().putString("ntoken", token).apply()
                         registerDevice(token)
+                        withContext(Dispatchers.IO) { runCatching { E2e.publish(token) } }
                         if (token.isNotBlank()) startNotify(app)
                     }
                     val host = androidx.compose.ui.platform.LocalContext.current
@@ -324,7 +328,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
                 }
             }
         }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = Color(0xFFFFFFFF))
+            if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = themed(0xFFFFFFFF))
             else Text(if (registerMode) "ثبت‌نام" else "ورود")
         }
         Spacer(Modifier.height(14.dp))
@@ -528,12 +532,12 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             Text(shownHandle(handle), color = Accent, fontSize = 13.sp, maxLines = 1,
                 modifier = Modifier.background(CardBackground, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
             Spacer(Modifier.width(8.dp))
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF2A1022)).clickable { leaving = true }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.ExitToApp, "خروج", tint = Color(0xFFFF7B93))
+            Box(Modifier.size(40.dp).clip(CircleShape).background(themed(0xFF2A1022)).clickable { leaving = true }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.ExitToApp, "خروج", tint = themed(0xFFFF7B93))
             }
             if (leaving) LogoutDialog({ leaving = false }, onLogout)
         }
-        if (error.isNotBlank()) Text(error, color = if (error.contains("ذخیره") || error.contains("موفق")) Accent else Color(0xFFFF7777),
+        if (error.isNotBlank()) Text(error, color = if (error.contains("ذخیره") || error.contains("موفق")) Accent else themed(0xFFFF7777),
             modifier = Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
 
         val tabFade = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -653,7 +657,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                                 Text((if (c.isMine) "شما: " else "") + previewText(c.lastMessage), color = GrayText, maxLines = 1, fontSize = 13.sp)
                             }
                             if (c.unread > 0) Box(Modifier.background(Accent, CircleShape).padding(horizontal = 9.dp, vertical = 3.dp)) {
-                                Text(c.unread.toString(), color = Color(0xFFFFFFFF), fontSize = 12.sp)
+                                Text(c.unread.toString(), color = themed(0xFFFFFFFF), fontSize = 12.sp)
                             }
                         }
                     } }
@@ -795,7 +799,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             if (showMembers) {
                 MemberManagementPanel(kind = activeKind, itemId = activeId, token = token, myHandle = handle)
             } else {
-                if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
+                if (error.isNotBlank()) Text(error, color = themed(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
                 Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
                 var topic by remember(activeKind, activeId) { mutableStateOf("") }
@@ -886,7 +890,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                             val document = post.optString("document")
                             if (document.isNotBlank()) {
                                 val links = androidx.compose.ui.platform.LocalUriHandler.current
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A1638))
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(themed(0xFF1A1638))
                                     .clickable { runCatching { links.openUri(post.optString("url")) } }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(44.dp).background(Accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Text("⬇", color = Color.White) }
                                     Spacer(Modifier.width(10.dp))
@@ -980,7 +984,7 @@ fun MemberManagementPanel(kind: String, itemId: Int, token: String, myHandle: St
                 modifier = Modifier.weight(1f))
             TextButton(onClick = { loadMembers() }) { Text("تازه‌سازی", color = Accent) }
         }
-        if (message.isNotBlank()) Text(message, color = if (message.contains("موفق")) Accent else Color(0xFFFF7777), fontSize = 12.sp)
+        if (message.isNotBlank()) Text(message, color = if (message.contains("موفق")) Accent else themed(0xFFFF7777), fontSize = 12.sp)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
         OutlinedTextField(newHandle, { newHandle = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("شناسه کاربر برای افزودن") }, placeholder = { Text("مثلاً soheil123") })
@@ -1007,7 +1011,7 @@ fun MemberManagementPanel(kind: String, itemId: Int, token: String, myHandle: St
                             }
                             if (member.handle != cleanHandle(myHandle)) {
                                 TextButton(onClick = { memberAction("remove", member.handle) }, enabled = !loading) {
-                                    Text("حذف", color = Color(0xFFFF7777))
+                                    Text("حذف", color = themed(0xFFFF7777))
                                 }
                             }
                         }
@@ -1132,8 +1136,8 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         val a = result.optJSONArray("messages") ?: JSONArray()
         messages = (0 until a.length()).map { i ->
             val m = a.getJSONObject(i)
-            ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), m.optString("body"), m.optString("created_at"),
-                m.optBoolean("edited"), m.optBoolean("deleted"), m.optString("reply_body"), m.optString("forwarded_from"), m.optJSONArray("reactions")?.toString() ?: "[]")
+            ChatMessage(m.optLong("id"), cleanHandle(m.optString("from")), E2e.incoming(otherHandle, m.optString("body")), m.optString("created_at"),
+                m.optBoolean("edited"), m.optBoolean("deleted"), E2e.incoming(otherHandle, m.optString("reply_body")), m.optString("forwarded_from"), m.optJSONArray("reactions")?.toString() ?: "[]")
         }
         peer = result.optJSONObject("peer") ?: JSONObject()
         readId = result.optLong("read_id")
@@ -1144,6 +1148,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         try {
             val result = withContext(Dispatchers.IO) {
                 apiRequest("/api/messages?with=" + URLEncoder.encode(cleanHandle(otherHandle), "UTF-8"), token = token)
+                    .also { if (it.toString().contains("🔒1:")) runCatching { E2e.learn(otherHandle, token) } }
             }
             show(result)
             typing = result.optBoolean("typing")
@@ -1152,11 +1157,21 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         } catch (e: Exception) { error = e.message ?: "خطا در دریافت پیام‌ها" }
     }
 
+    LaunchedEffect(otherHandle) {
+        while (true) {
+            val last = messages.lastOrNull()?.id ?: 0L
+            val fresh = withContext(Dispatchers.IO) {
+                runCatching { apiRequest("/api/wait?after=$last&with=" + URLEncoder.encode(cleanHandle(otherHandle), "UTF-8"), token = token).optBoolean("new") }
+            }
+            if (fresh.getOrNull() == true) load()
+            kotlinx.coroutines.delay(if (fresh.isFailure) 10000L else 500L)
+        }
+    }
     fun call(path: String, body: JSONObject, done: () -> Unit = {}) {
         sending = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { apiRequest(path, "POST", token, body) }
+                withContext(Dispatchers.IO) { apiRequest(path, "POST", token, if (path.startsWith("/api/messages/")) E2e.outgoing(path, body, cleanHandle(otherHandle)) else body) }
                 done()
                 load()
             } catch (e: Exception) { error = e.message ?: "خطا" }
@@ -1191,7 +1206,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
 
     val shown = if (query.isBlank()) messages else messages.filter { it.body.contains(query, ignoreCase = true) }
 
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DarkBackground, Color(0xFF07071A))))) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DarkBackground, themed(0xFF07071A))))) {
         Row(Modifier.fillMaxWidth().background(CardBackground).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "بازگشت", tint = Accent) }
             Box(Modifier.size(42.dp).clip(CircleShape).clickable { showProfile = true }) { RemoteAvatar(peer.optString("avatar_url"), peer.optString("name", otherHandle), 42.dp) }
@@ -1214,7 +1229,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         }
         if (searching) OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(8.dp), singleLine = true,
             placeholder = { Text("جستجو در پیام‌ها") })
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(8.dp))
+        if (error.isNotBlank()) Text(error, color = themed(0xFFFF7777), modifier = Modifier.padding(8.dp))
         if (picked.isNotEmpty()) Row(Modifier.fillMaxWidth().background(CardBackground), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             fun removeAll(both: Boolean) {
                 val ids = picked
@@ -1236,7 +1251,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { forwardMany = true }) { Text("فوروارد", color = Accent) }
             TextButton(onClick = { removeAll(false) }) { Text("حذف برای من", color = Accent) }
             if (picked.all { id -> messages.any { it.id == id && it.from == cleanHandle(myHandle) } })
-                TextButton(onClick = { removeAll(true) }) { Text("برای همه", color = Color(0xFFFF7B93)) }
+                TextButton(onClick = { removeAll(true) }) { Text("برای همه", color = themed(0xFFFF7B93)) }
             TextButton(onClick = { picked = emptySet() }) { Text("✕", color = GrayText) }
         }
         PinBar("with=" + cleanHandle(otherHandle))
@@ -1248,6 +1263,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             TextButton(onClick = { openChatSound(host2, cleanHandle(otherHandle)) }) { Text("🔔 صدا", color = Accent, fontSize = 12.sp) }
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
             TimerButton(token, cleanHandle(otherHandle))
+            E2eButton(token, cleanHandle(otherHandle))
             OnceButton()
             StickerButton { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
             if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
@@ -1277,7 +1293,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         voiceOrder = voiceUrls(shown.map { it.body })
         val dayStarts = shown.distinctBy { dayText(it.createdAt) }.map { it.id }.toSet()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()
-            .background(WALLS[androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("ui", 0).getInt("wall", 0)].second)
+            .background(if (lightMode) Color.Transparent else WALLS[androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("ui", 0).getInt("wall", 0)].second)
             .padding(horizontal = 10.dp), state = list,
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown, key = { it.id }) { msg ->
@@ -1292,7 +1308,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End) {
                     Box {
                         Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp))
-                            .background(if (msg.id in picked) Color(0xFF7C3AED) else if (mine) Color(0xFF4C2FA8) else CardBackground)
+                            .background(if (msg.id in picked) themed(0xFF7C3AED) else if (mine) themed(0xFF4C2FA8) else CardBackground)
                             .combinedClickable(
                                 onClick = { if (picked.isNotEmpty()) picked = if (msg.id in picked) picked - msg.id else picked + msg.id },
                                 onLongClick = { if (picked.isEmpty()) menuFor = msg.id })
@@ -1325,11 +1341,11 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             }
             items(outgoing, key = { "out" + it.key }) { item ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                    Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF3A2785))
+                    Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(18.dp)).background(themed(0xFF3A2785))
                         .clickable(enabled = item.failed) { deliver(item) }.padding(12.dp)) {
                         Text(item.text, color = TextWhite, fontSize = 15.sp)
                         Text(if (item.failed) "✕ ارسال نشد — برای تلاش دوباره بزنید" else "🕓 در حال ارسال",
-                            color = if (item.failed) Color(0xFFFF7777) else GrayText, fontSize = 10.sp)
+                            color = if (item.failed) themed(0xFFFF7777) else GrayText, fontSize = 10.sp)
                     }
                 }
             }
@@ -1602,7 +1618,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
                     cancelling = false
                     finishRecording(!cancel)
                 }
-            }.size(grow).background(if (cancelling) Color(0xFFE5446D) else Accent, CircleShape)) {
+            }.size(grow).background(if (cancelling) themed(0xFFE5446D) else Accent, CircleShape)) {
             Icon(if (cancelling) Icons.Default.Delete else Icons.Default.Mic, "ضبط صدا", tint = Color.White)
         }
     }
@@ -1851,7 +1867,7 @@ private fun RoomMessages(
                     if (mine) { Box(Modifier.clickable { profileOf = post.optString("handle") }) { RemoteAvatar(post.optString("avatar_url"), name, 34.dp) }; Spacer(Modifier.width(6.dp)) }
                     Box {
                         Column(Modifier.widthIn(max = 270.dp).clip(RoundedCornerShape(18.dp))
-                            .background(if (mine) Color(0xFF4C2FA8) else CardBackground)
+                            .background(if (mine) themed(0xFF4C2FA8) else CardBackground)
                             .combinedClickable(onClick = {}, onLongClick = { menuFor = id }).padding(12.dp)) {
                             Text(name, color = Accent, fontSize = 12.sp)
                             if (body.startsWith("📊 ")) PollView(token, kind, post.optLong("id"), body) else MessageBody(body)
@@ -2010,7 +2026,7 @@ private fun JoinChannel(token: String, onOpen: (JSONObject) -> Unit) {
             } catch (e: Exception) { note = e.message ?: "پیدا نشد" }
         }
     }) { Text("عضو شدن با لینک دعوت") }
-    if (note.isNotBlank()) Text(note, color = Color(0xFFFF7777), fontSize = 12.sp)
+    if (note.isNotBlank()) Text(note, color = themed(0xFFFF7777), fontSize = 12.sp)
     found.forEach { channel ->
         Row(Modifier.fillMaxWidth().clickable { query = ""; onOpen(channel) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RemoteAvatar(channel.optString("avatar_url"), channel.optString("title"), 40.dp)
@@ -2125,7 +2141,7 @@ private fun ChannelInfo(token: String, id: Int, info: JSONObject, perms: List<St
                                 Text(shownHandle(m.optString("handle")) + if (role == "owner") " • مالک" else if (role == "admin") " • مدیر" else "", color = GrayText, fontSize = 12.sp)
                             }
                             if (role != "owner" && "admins" in perms) TextButton(onClick = { editing = m }) { Text(if (role == "admin") "اختیارات" else "ارتقا", color = Accent) }
-                            if (role != "owner" && "add" in perms) TextButton(onClick = { post("members", JSONObject().put("action", "remove").put("handle", m.optString("handle"))) }) { Text("حذف", color = Color(0xFFFF7777)) }
+                            if (role != "owner" && "add" in perms) TextButton(onClick = { post("members", JSONObject().put("action", "remove").put("handle", m.optString("handle"))) }) { Text("حذف", color = themed(0xFFFF7777)) }
                         }
                     }
                 }

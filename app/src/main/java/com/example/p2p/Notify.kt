@@ -39,7 +39,7 @@ class NotifyService : Service() {
                             if (count > seen.getInt(key, 0) && !muted)
                                 manager.notify(key.hashCode(), note(if (manager.getNotificationChannel("msg_$key") != null) "msg_$key" else "msg", item.getString("title"),
                                     item.optString("text").takeIf { it.isNotBlank() && getSharedPreferences("ui", 0).getBoolean("showText", false) }
-                                        ?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده", key))
+                                        ?.let { if (it.contains("🔒1:")) "🔒 پیام رمزشده" else it }?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده", key))
                             edit.putInt(key, count)
                         }
                         edit.apply()
@@ -111,6 +111,7 @@ class ReplyReceiver : android.content.BroadcastReceiver() {
         val key = intent.getStringExtra("key") ?: return
         val text = android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence("reply")?.toString() ?: return
         val token = context.getSharedPreferences("ui", 0).getString("ntoken", "") ?: ""
+        E2e.app = context.applicationContext
         val result = goAsync()
         Thread {
             val ok = runCatching { apiRequest("/api/messages", "POST", token, org.json.JSONObject().put("to", key.removePrefix("chat:")).put("body", text)) }.isSuccess

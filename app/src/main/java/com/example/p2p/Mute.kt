@@ -37,7 +37,7 @@ fun RowMenu(key: String, close: () -> Unit, extra: List<Pair<String, () -> Unit>
     var choosing by remember { mutableStateOf(false) }
     @Composable
     fun item(label: String, click: () -> Unit) = Text(label, Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 24.dp, vertical = 14.dp), color = Color.White)
-    ModalBottomSheet(close, containerColor = Color(0xFF12102B)) {
+    ModalBottomSheet(close, containerColor = themed(0xFF12102B)) {
         Column(Modifier.padding(bottom = 24.dp)) {
             if (choosing) listOf<Pair<String, Long?>>("برای ۲ ساعت" to 2L, "برای ۸ ساعت" to 8L, "برای ۱ هفته" to 168L, "برای همیشه" to null)
                 .forEach { (label, hours) -> item(label) { setMute(context, key, hours); close() } }
@@ -55,7 +55,7 @@ fun MuteBar(key: String) {
     val context = LocalContext.current
     val muted = isMuted(key)
     Button(onClick = { if (muted) setMute(context, key, 0L) else menu = true }, shape = RoundedCornerShape(28.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A1638), contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = themed(0xFF1A1638), contentColor = Color.White),
         modifier = Modifier.fillMaxWidth().padding(12.dp).height(52.dp)) { Text(if (muted) "🔔 Unmute" else "🔕 Mute") }
     if (menu) RowMenu(key, { menu = false })
 }
@@ -93,5 +93,5 @@ fun ProtectToggle(query: String, guard: Boolean) {
                 android.widget.Toast.makeText(context, if (on) "اسکرین‌شات ممنوع شد" else "اسکرین‌شات آزاد شد", android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: Exception) { fail(e) }
         }
-    }) { Icon(if (on) Icons.Default.Lock else Icons.Default.LockOpen, "جلوگیری از اسکرین‌شات", tint = Color(0xFFA78BFA)) }
+    }) { Icon(if (on) Icons.Default.Lock else Icons.Default.LockOpen, "جلوگیری از اسکرین‌شات", tint = themed(0xFFA78BFA)) }
 }

@@ -54,7 +54,7 @@ fun SpoilerText(body: String) {
     val pattern = remember { Regex("""\|\|(.+?)\|\|""", RegexOption.DOT_MATCHES_ALL) }
     val hidden = pattern.containsMatchIn(body)
     val text = pattern.replace(body) { if (shown) it.groupValues[1] else "▒".repeat(it.groupValues[1].length.coerceAtMost(40)) }
-    Text(styled(text), color = Color(0xFFF1EEFF), fontSize = 15.sp, modifier = if (hidden) Modifier.clickable { shown = !shown } else Modifier)
+    Text(styled(text), color = themed(0xFFF1EEFF), fontSize = 15.sp, modifier = if (hidden) Modifier.clickable { shown = !shown } else Modifier)
 }
 
 @Composable
@@ -106,7 +106,7 @@ fun AppLock() {
             onDismissRequest = {},
             properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, usePlatformDefaultWidth = false),
         ) {
-            Box(Modifier.fillMaxSize().background(Color(0xFF07071A)), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(themed(0xFF07071A)), contentAlignment = Alignment.Center) {
                 Button(onClick = { ask() }) { Text("🔒 باز کردن قفل") }
             }
         }

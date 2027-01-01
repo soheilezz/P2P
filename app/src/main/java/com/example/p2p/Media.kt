@@ -21,8 +21,8 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import kotlinx.coroutines.*
 
-private val Purple = Color(0xFF8B5CF6)
-private val Chip = Color(0xFF1A1638)
+private val Purple: Color get() = themed(0xFF8B5CF6)
+private val Chip: Color get() = themed(0xFF1A1638)
 
 private fun fetch(context: Context, url: String, name: String): java.io.File {
     val dir = java.io.File(context.cacheDir, "open/" + url.hashCode()).apply { mkdirs() }
@@ -128,7 +128,7 @@ fun VoicePlayer(url: String) {
                             androidx.compose.ui.geometry.Size(step * .55f, h), androidx.compose.ui.geometry.CornerRadius(step))
                     }
                 }
-                Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", color = Color(0xFFC4B5FD), fontSize = 11.sp)
+                Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", color = themed(0xFFC4B5FD), fontSize = 11.sp)
             }
             TextButton(onClick = {
                 speed = if (speed == 1f) 1.5f else if (speed == 1.5f) 2f else 1f
@@ -147,7 +147,7 @@ fun FileCard(url: String, name: String, save: () -> Unit) {
             Text(type.ifBlank { "FILE" }, color = Color.White, fontSize = 11.sp)
         }
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) { Text(name, color = Color.White, fontSize = 14.sp, maxLines = 2); Text("برای دیدن بزنید", color = Color(0xFFC4B5FD), fontSize = 11.sp) }
+        Column(Modifier.weight(1f)) { Text(name, color = Color.White, fontSize = 14.sp, maxLines = 2); Text("برای دیدن بزنید", color = themed(0xFFC4B5FD), fontSize = 11.sp) }
         DownloadButton(save)
     }
     if (open) Dialog({ open = false }, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -173,7 +173,7 @@ fun FileCard(url: String, name: String, save: () -> Unit) {
                 }
             } catch (e: Exception) { text = "فایل دریافت یا خوانده نشد" }
         }
-        Column(Modifier.fillMaxSize().background(Color(0xFF07071A))) {
+        Column(Modifier.fillMaxSize().background(themed(0xFF07071A))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ open = false }) { Icon(Icons.Default.Close, "بستن", tint = Color.White) }
                 Text(name, color = Color.White, maxLines = 1)
