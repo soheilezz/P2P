@@ -37,6 +37,9 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Toggle("cache", "ذخیره پیام‌ها روی گوشی")
         AppLockSwitch()
+        val colors = context.getSharedPreferences("ui", 0)
+        var picked by remember { mutableIntStateOf(colors.getInt("accent", 0)) }
+        TextButton(onClick = { picked = (picked + 1) % ACCENTS.size; Accent = ACCENTS[picked].second; colors.edit().putInt("accent", picked).apply() }) { Text("رنگ اصلی: " + ACCENTS[picked].first) }
         val ui = context.getSharedPreferences("ui", 0)
         var wall by remember { mutableIntStateOf(ui.getInt("wall", 0)) }
         TextButton(onClick = { wall = (wall + 1) % WALLS.size; ui.edit().putInt("wall", wall).apply() }) { Text("پس‌زمینه چت: " + WALLS[wall].first) }
@@ -57,3 +60,5 @@ fun LogoutDialog(close: () -> Unit, logout: () -> Unit) = AlertDialog(onDismissR
     dismissButton = { TextButton(onClick = close) { Text("انصراف") } })
 
 val WALLS = listOf("پیش‌فرض" to Color.Transparent, "آبی" to Color(0xFF0B1D33), "سبز" to Color(0xFF0C241C), "زرشکی" to Color(0xFF2A0E1C))
+
+val ACCENTS = listOf("بنفش" to Color(0xFF8B5CF6), "آبی" to Color(0xFF3B82F6), "سبز" to Color(0xFF10B981), "صورتی" to Color(0xFFEC4899), "نارنجی" to Color(0xFFF97316))
