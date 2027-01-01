@@ -832,6 +832,19 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             var find by remember(activeTelegramName) { mutableStateOf("") }
             SearchFilter(find, { find = it })
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(14.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                item {
+                    val more = rememberCoroutineScope()
+                    TextButton(onClick = { more.launch { runCatching {
+                        fun number(p: JSONObject) = p.optString("url").substringAfterLast('/').toLongOrNull() ?: 0L
+                        val user = activeTelegramName
+                        val oldest = activeTelegramPosts.map { number(it) }.filter { it > 0 }.minOrNull() ?: return@runCatching
+                        val array = withContext(Dispatchers.IO) { apiRequest("/api/telegram/posts?username=" + URLEncoder.encode(user.removePrefix("@"), "UTF-8") + "&before=$oldest", token = token) }.getJSONArray("posts")
+                        if (user != activeTelegramName) return@runCatching
+                        val ascending = number(activeTelegramPosts.first()) < number(activeTelegramPosts.last())
+                        val all = (activeTelegramPosts + (0 until array.length()).map { array.getJSONObject(it) }).distinctBy { it.optString("url") }
+                        activeTelegramPosts = if (ascending) all.sortedBy { number(it) } else all.sortedByDescending { number(it) }
+                    } } }) { Text("⬇ پست‌های قدیمی‌تر", color = Accent) }
+                }
                 items(activeTelegramPosts.filter { it.optString("text").contains(find, ignoreCase = true) }) { post ->
                     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = CardBackground)) {
                         Column(Modifier.padding(14.dp)) {
@@ -1203,6 +1216,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         Row(Modifier.padding(horizontal = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
             ShareButtons { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
             if (input.isNotBlank() && editing == null && !input.startsWith("🔕")) TextButton(onClick = { input = "🔕 $input" }) { Text("🔕 بی‌صدا", color = Accent, fontSize = 12.sp) }
+            TextButton(onClick = { openChatSound(host2, cleanHandle(otherHandle)) }) { Text("🔔 صدا", color = Accent, fontSize = 12.sp) }
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
             TimerButton(token, cleanHandle(otherHandle))
             if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
@@ -1548,6 +1562,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
             Icon(if (cancelling) Icons.Default.Delete else Icons.Default.Mic, "ضبط صدا", tint = Color.White)
         }
     }
+    CameraButton { bytes, name, mime -> send { Triple(bytes, name, mime) } }
     if (sheet) AttachSheet({ sheet = false }) { sheet = false; if (it == "image/*") photos.launch(it) else picker.launch(it) }
     pending?.let { file ->
         @OptIn(ExperimentalMaterial3Api::class)
@@ -2125,4 +2140,31 @@ private fun report(context: android.content.Context, token: String, kind: String
             android.widget.Toast.makeText(context, if (ok) "گزارش ثبت شد" else "گزارش ارسال نشد", android.widget.Toast.LENGTH_SHORT).show()
         }
     }.start()
+}
+
+@Composable
+private fun CameraButton(done: (ByteArray, String, String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var ask by remember { mutableStateOf(false) }
+    val file = remember { java.io.File(context.cacheDir, "camera.bin") }
+    val uri = remember { androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", file) }
+    val photo = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) runCatching {
+            val bytes = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file)) { decoder, info, _ ->
+                    val big = maxOf(info.size.width, info.size.height)
+                    if (big > 2000) decoder.setTargetSize(info.size.width * 2000 / big, info.size.height * 2000 / big)
+                }
+                java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            } else file.readBytes()
+            done(bytes, "camera.jpg", "image/jpeg")
+        }
+    }
+    val video = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CaptureVideo()) { ok ->
+        if (ok) done(file.readBytes(), "camera.mp4", "video/mp4")
+    }
+    IconButton(onClick = { ask = true }) { Icon(Icons.Default.PhotoCamera, "دوربین", tint = Accent) }
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("دوربین") },
+        confirmButton = { TextButton(onClick = { ask = false; runCatching { photo.launch(uri) } }) { Text("عکس") } },
+        dismissButton = { TextButton(onClick = { ask = false; runCatching { video.launch(uri) } }) { Text("ویدیو") } })
 }

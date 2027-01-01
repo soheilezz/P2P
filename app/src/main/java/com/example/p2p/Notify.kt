@@ -36,9 +36,9 @@ class NotifyService : Service() {
                             val count = item.getInt("n")
                             val muted = getSharedPreferences("mute", 0).getLong(key, 0L) > System.currentTimeMillis()
                             if (count > seen.getInt(key, 0) && !muted)
-                                manager.notify(key.hashCode(), note("msg", item.getString("title"),
+                                manager.notify(key.hashCode(), note(if (manager.getNotificationChannel("msg_$key") != null) "msg_$key" else "msg", item.getString("title"),
                                     item.optString("text").takeIf { it.isNotBlank() && getSharedPreferences("ui", 0).getBoolean("showText", false) }
-                                        ?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده"))
+                                        ?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده", key))
                             edit.putInt(key, count)
                         }
                         edit.apply()
@@ -50,9 +50,15 @@ class NotifyService : Service() {
         return START_STICKY
     }
 
-    private fun note(channel: String, title: String, text: String): Notification = Notification.Builder(this, channel)
+    private fun note(channel: String, title: String, text: String, key: String = ""): Notification = Notification.Builder(this, channel)
         .setSmallIcon(android.R.drawable.sym_action_chat).setContentTitle(title).setContentText(text).setAutoCancel(true)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .apply { if (key.startsWith("chat:")) {
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val send = PendingIntent.getBroadcast(this@NotifyService, key.hashCode(), Intent(this@NotifyService, ReplyReceiver::class.java).putExtra("key", key), flags)
+            addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, "پاسخ", send)
+                .addRemoteInput(android.app.RemoteInput.Builder("reply").setLabel("پیام…").build()).build())
+        } }
         .build()
 
     override fun onDestroy() { running = false }
@@ -85,6 +91,31 @@ private fun QuietHours() {
         TextButton(onClick = { from = (from + 1) % 24; p.edit().putInt("quietFrom", from).apply() }) { Text("از ساعت $from") }
         TextButton(onClick = { to = (to + 1) % 24; p.edit().putInt("quietTo", to).apply() }) { Text("تا ساعت $to") }
     }
+}
+
+class ReplyReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val key = intent.getStringExtra("key") ?: return
+        val text = android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence("reply")?.toString() ?: return
+        val token = context.getSharedPreferences("ui", 0).getString("ntoken", "") ?: ""
+        val result = goAsync()
+        Thread {
+            val ok = runCatching { apiRequest("/api/messages", "POST", token, org.json.JSONObject().put("to", key.removePrefix("chat:")).put("body", text)) }.isSuccess
+            val manager = context.getSystemService(android.app.NotificationManager::class.java)
+            if (ok) manager.cancel(key.hashCode())
+            else android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(context, "پاسخ ارسال نشد", android.widget.Toast.LENGTH_LONG).show() }
+            result.finish()
+        }.start()
+    }
+}
+
+fun openChatSound(context: Context, handle: String) {
+    val id = "msg_chat:$handle"
+    context.getSystemService(android.app.NotificationManager::class.java)
+        .createNotificationChannel(android.app.NotificationChannel(id, "گفتگو با $handle", android.app.NotificationManager.IMPORTANCE_HIGH))
+    context.startActivity(Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, id))
 }
 
 /** 66: restart message checking after the phone boots. */
