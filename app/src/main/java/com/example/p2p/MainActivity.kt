@@ -755,6 +755,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
             } else {
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
+                RulesBar(token, activeKind, activeId)
                 RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
                     roomName = activeTitle, target = target,
@@ -776,8 +777,11 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 }, modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text("عضو شدن در کانال") }
                 if (isGroup || "post" in perms) {
                     GroupGate(if (isGroup) activeId else 0) {
+                    Column {
+                    if (!isGroup && detailInput.isNotBlank()) ScheduleButton(token, JSONObject().put("channel", activeId), detailInput) { detailInput = "" }
                     Row(Modifier.fillMaxWidth().background(CardBackground).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AttachButtons(token, detailInput, { detailInput = it }, if (isGroup) "پیام گروه..." else "متن پست...", onText = { sendDetail() }) { marker -> detailInput = marker; sendDetail() }
+                    }
                     }
                     }
                 } else if (!isGroup) {
@@ -1180,6 +1184,8 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         val host2 = androidx.compose.ui.platform.LocalContext.current
         Row(Modifier.padding(horizontal = 8.dp)) {
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
+            TimerButton(token, cleanHandle(otherHandle))
+            if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
         }
@@ -1766,7 +1772,7 @@ private fun RoomMessages(
                                 val plain = body.replaceFirst(replyPattern, "")
                                 forwarding = if (forwardPattern.containsMatchIn(plain)) plain else "[[fwd:" + roomName.replace("]", " ").replace("~", " ") + (if (kind == "channel") "~$roomId~$id" else "") + "]]\n" + plain
                                 menuFor = 0L }),
-                            edit = if (mine || (kind == "channel" && canManage)) ({ editPost = post; menuFor = 0L }) else null, save = { SaveItems(body) { menuFor = 0L } },
+                            edit = if (mine || (kind == "channel" && canManage)) ({ editPost = post; menuFor = 0L }) else null, save = { SaveItems(body) { menuFor = 0L }; if (kind == "group" && mine) SeenBy(token, roomId, post.optLong("id")) },
                             deleteMine = { menuFor = 0L; delete(id, false) },
                             deleteAll = if (mine || canManage) ({ menuFor = 0L; delete(id, true) }) else null,
                             react = { addReaction(id, it); menuFor = 0L },
