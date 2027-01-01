@@ -16,6 +16,7 @@
         <activity
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:name="com.example.p2p.MainActivity"
+            android:launchMode="singleTask"
             android:exported="true">
 
             <intent-filter>
@@ -23,6 +24,12 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="p2p" android:host="post"/>
+            </intent-filter>
         </activity>
 
         <provider
