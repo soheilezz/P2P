@@ -36,7 +36,9 @@ class NotifyService : Service() {
                             val count = item.getInt("n")
                             val muted = getSharedPreferences("mute", 0).getLong(key, 0L) > System.currentTimeMillis()
                             if (count > seen.getInt(key, 0) && !muted)
-                                manager.notify(key.hashCode(), note("msg", item.getString("title"), "$count پیام خوانده‌نشده"))
+                                manager.notify(key.hashCode(), note("msg", item.getString("title"),
+                                    item.optString("text").takeIf { it.isNotBlank() && getSharedPreferences("ui", 0).getBoolean("showText", false) }
+                                        ?.replace(Regex("""\[\[.*?]]"""), "📎") ?: "$count پیام خوانده‌نشده"))
                             edit.putInt(key, count)
                         }
                         edit.apply()
@@ -70,6 +72,11 @@ private fun QuietHours() {
     var on by remember { mutableStateOf(p.getBoolean("quiet", false)) }
     var from by remember { mutableIntStateOf(p.getInt("quietFrom", 23)) }
     var to by remember { mutableIntStateOf(p.getInt("quietTo", 7)) }
+    var showText by remember { mutableStateOf(p.getBoolean("showText", false)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("نمایش متن پیام در اعلان", Modifier.weight(1f))
+        Switch(showText, { showText = it; p.edit().putBoolean("showText", it).apply() })
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("ساعت سکوت", Modifier.weight(1f))
         Switch(on, { on = it; p.edit().putBoolean("quiet", it).apply() })

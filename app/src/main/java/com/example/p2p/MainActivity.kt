@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -1198,11 +1199,12 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
         PinBar("with=" + cleanHandle(otherHandle))
         var gallery by remember { mutableStateOf(false) }
         val host2 = androidx.compose.ui.platform.LocalContext.current
-        Row(Modifier.padding(horizontal = 8.dp)) {
+        Row(Modifier.padding(horizontal = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+            ShareButtons { call("/api/messages", JSONObject().put("to", cleanHandle(otherHandle)).put("body", it)) }
+            if (input.isNotBlank() && editing == null && !input.startsWith("🔕")) TextButton(onClick = { input = "🔕 $input" }) { Text("🔕 بی‌صدا", color = Accent, fontSize = 12.sp) }
             TextButton(onClick = { gallery = true }) { Text("🗂 فایل‌ها و لینک‌ها", color = Accent, fontSize = 12.sp) }
             TimerButton(token, cleanHandle(otherHandle))
             if (input.isNotBlank() && editing == null) ScheduleButton(token, JSONObject().put("to", cleanHandle(otherHandle)), input) { input = "" }
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = { report(host2, token, "user", cleanHandle(otherHandle)) }) { Text("گزارش کاربر", color = GrayText, fontSize = 12.sp) }
         }
         if (gallery) {
@@ -1470,6 +1472,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
 
     var startedAt by remember { mutableLongStateOf(0L) }
     var cancelling by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
     fun startRecording() {
         runCatching {
@@ -1517,6 +1520,7 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
     if (value.isNotBlank() && recorder == null) FilledIconButton(onClick = onText, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Send, "ارسال") }
     else if (!busy) {
         if (recorder != null) RecordingBubble(levels, seconds, cancelling)
+        if (locked) TextButton(onClick = { locked = false; finishRecording(false) }) { Text("لغو") }
         val grow by androidx.compose.animation.core.animateDpAsState(if (recorder != null) 62.dp else 46.dp, label = "mic")
         Box(contentAlignment = Alignment.Center, modifier = Modifier.pointerInput(Unit) {
                 awaitEachGesture {
@@ -1525,11 +1529,13 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
                         permission.launch(android.Manifest.permission.RECORD_AUDIO)
                         return@awaitEachGesture
                     }
+                    if (locked) { locked = false; finishRecording(true); return@awaitEachGesture }
                     startRecording()
                     var cancel = false
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        cancel = (change.position - down.position).getDistance() > 90.dp.toPx()
+                        if (down.position.y - change.position.y > 80.dp.toPx() && recorder != null) { locked = true; cancelling = false; return@awaitEachGesture }
+                        cancel = kotlin.math.abs(change.position.x - down.position.x) > 90.dp.toPx()
                         cancelling = cancel
                         change.consume()
                         if (!change.pressed) break

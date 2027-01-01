@@ -266,3 +266,26 @@ fun JoinRequests(token: String, group: Int) {
         }
     }
 }
+
+/** 61: send a contact or the current approximate location as an ordinary message. */
+@Composable
+fun ShareButtons(onSend: (String) -> Unit) {
+    val context = LocalContext.current
+    var contact by remember { mutableStateOf<String?>(null) }
+    fun location() {
+        val manager = context.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        val found = try { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } } catch (_: SecurityException) { null }
+        if (found != null) onSend("📍 https://maps.google.com/?q=${found.latitude},${found.longitude}")
+        else android.widget.Toast.makeText(context, "موقعیت پیدا نشد؛ مکان گوشی را روشن کن و یک بار نقشه را باز کن", android.widget.Toast.LENGTH_LONG).show()
+    }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { if (it) location() }
+    TextButton(onClick = { contact = "" }) { Text("👤 مخاطب", color = Accent, fontSize = 12.sp) }
+    TextButton(onClick = { ask.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }) { Text("📍 موقعیت", color = Accent, fontSize = 12.sp) }
+    contact?.let { value ->
+        AlertDialog(onDismissRequest = { contact = null }, title = { Text("ارسال مخاطب") },
+            text = { OutlinedTextField(value, { contact = it.take(40) }, label = { Text("شناسه کاربر") }) },
+            confirmButton = { TextButton(onClick = {
+                if (value.isNotBlank()) { onSend("👤 @" + value.trim().removePrefix("@")); contact = null }
+            }) { Text("ارسال") } })
+    }
+}
