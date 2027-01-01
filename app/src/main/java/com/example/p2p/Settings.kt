@@ -47,6 +47,8 @@ fun SettingsSheet(close: () -> Unit, logout: () -> Unit) = ModalBottomSheet(clos
         NoAddSwitch(sessionToken)
         Sessions(sessionToken)
         SecondPassword(sessionToken)
+        BackupCodes(sessionToken)
+        DownloadsCleaner()
         PrivacySwitches(sessionToken)
         AdminPanel(sessionToken)
         TextButton(onClick = { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }; cache = size() }) {

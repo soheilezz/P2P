@@ -364,3 +364,102 @@ fun SecondPassword(token: String) {
             else android.widget.Toast.makeText(context, "ذخیره نشد؛ رمز فعلی را ببین (رمز تازه حداقل ۶ حرف)", android.widget.Toast.LENGTH_LONG).show()
         } }) { Text("ذخیره") } })
 }
+
+/** 3: one-time codes that reset a forgotten password. */
+@Composable
+fun BackupCodes(token: String) {
+    var open by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var codes by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = LocalContext.current
+    TextButton(onClick = { open = true }) { Text("🗝 کدهای پشتیبان") }
+    if (open) AlertDialog(onDismissRequest = { open = false; codes = ""; password = "" }, title = { Text("کدهای پشتیبان") },
+        text = { Column {
+            if (codes.isEmpty()) OutlinedTextField(password, { password = it }, label = { Text("رمز عبور فعلی") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            else Text("این‌ها را جای امنی نگه دار؛ دوباره نشان داده نمی‌شوند.\n\n$codes")
+        } },
+        confirmButton = { TextButton(onClick = {
+            if (codes.isNotEmpty()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(codes))
+            else scope.launch {
+                val list = api(token, "/api/backup-codes", JSONObject().put("password", password))?.optJSONArray("codes")
+                if (list == null) android.widget.Toast.makeText(context, "رمز درست نیست", android.widget.Toast.LENGTH_SHORT).show()
+                else codes = (0 until list.length()).joinToString("\n") { list.getString(it) }
+            }
+        }) { Text(if (codes.isEmpty()) "ساخت کدها" else "کپی") } })
+}
+
+@Composable
+fun ForgotPassword() {
+    var open by remember { mutableStateOf(false) }
+    var handle by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(onClick = { open = true }) { Text("رمز را فراموش کرده‌ام", color = Accent) }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("بازیابی رمز") },
+        text = { Column {
+            OutlinedTextField(handle, { handle = it }, label = { Text("شناسه") })
+            OutlinedTextField(code, { code = it }, label = { Text("کد پشتیبان") })
+            OutlinedTextField(password, { password = it }, label = { Text("رمز تازه (حداقل ۱۰ حرف)") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        } },
+        confirmButton = { TextButton(onClick = { scope.launch {
+            val ok = api("", "/api/recover", JSONObject().put("handle", handle).put("code", code).put("password", password)) != null
+            android.widget.Toast.makeText(context, if (ok) "رمز عوض شد؛ وارد شوید" else "نشد؛ شناسه، کد و طول رمز را ببین", android.widget.Toast.LENGTH_LONG).show()
+            if (ok) { open = false; code = ""; password = "" }
+        } }) { Text("تغییر رمز") } })
+}
+
+/** True while the open conversation has screenshot protection: nothing is saved from it. */
+var chatProtected by mutableStateOf(false)
+
+private fun downloadsDir(context: android.content.Context) = java.io.File(context.cacheDir, "downloads").apply { mkdirs() }
+
+/** 77: keep a copy on the phone; the server copy stays, so it can be downloaded again. */
+@Composable
+fun DownloadButton(raw: String) {
+    val match = remember(raw) { Regex("""\[\[media:([a-f0-9-]{36})\|(image|video|audio|file)\|([^\]|]*)\]\]""").find(raw) } ?: return
+    if (chatProtected) return
+    val (id, _, name) = match.destructured
+    val context = LocalContext.current
+    val file = java.io.File(downloadsDir(context), id.take(8) + "_" + name.replace('/', '_').takeLast(80))
+    var busy by remember(id) { mutableStateOf(false) }
+    var saved by remember(id) { mutableStateOf(false) }
+    saved = file.exists()
+    val scope = rememberCoroutineScope()
+    fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+    TextButton(enabled = !busy, onClick = {
+        if (file.exists()) runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", file)
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }.onFailure { toast("برنامه‌ای برای باز کردن این فایل نیست") }
+        else scope.launch {
+            busy = true
+            val ok = withContext(Dispatchers.IO) {
+                val part = java.io.File(file.path + ".part")
+                try {
+                    val connection = java.net.URL("$SERVER_URL/media/$id").openConnection() as java.net.HttpURLConnection
+                    connection.connectTimeout = 15000; connection.readTimeout = 30000
+                    if (connection.responseCode != 200) false
+                    else { connection.inputStream.use { input -> part.outputStream().use { input.copyTo(it) } }; part.renameTo(file) }
+                } catch (_: java.io.IOException) { false } finally { part.delete() }
+            }
+            busy = false
+            saved = file.exists()
+            if (!ok) toast("دانلود نشد")
+        }
+    }) { Text(if (busy) "در حال دانلود…" else if (saved) "📂 باز کردن" else "⬇ دانلود", color = Accent, fontSize = 12.sp) }
+}
+
+@Composable
+fun DownloadsCleaner() {
+    val context = LocalContext.current
+    var size by remember { mutableLongStateOf(downloadsDir(context).listFiles()?.sumOf { it.length() } ?: 0L) }
+    TextButton(onClick = { downloadsDir(context).listFiles()?.forEach { it.delete() }; size = 0L }) {
+        Text("🧹 پاک کردن دانلودها (" + String.format("%.1f", size / 1048576.0) + " مگابایت)")
+    }
+}

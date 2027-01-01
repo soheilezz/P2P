@@ -77,8 +77,9 @@ fun ProtectToggle(query: String, guard: Boolean) {
     }
     if (guard) {
         DisposableEffect(on) {
+            chatProtected = on
             if (on) secureScreen(context, true)
-            onDispose { if (on) secureScreen(context, context.getSharedPreferences("ui", 0).getBoolean("secure", false)) }
+            onDispose { chatProtected = false; if (on) secureScreen(context, context.getSharedPreferences("ui", 0).getBoolean("secure", false)) }
         }
     }
     if (allowed) IconButton(onClick = {

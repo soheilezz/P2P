@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.p2p
 
+import kotlinx.coroutines.ensureActive
+
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material.icons.filled.Send
@@ -70,7 +72,7 @@ import java.net.URL
 import java.net.URLEncoder
 import android.graphics.BitmapFactory
 
-private const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
+internal const val SERVER_URL = "https://p2p-backend.qsd6rxkknrxgl7sq7wy02bfzc.workers.dev"
 private val DarkBackground = Color(0xFF07071A)
 private val CardBackground = Color(0xFF12102B)
 internal var Accent by mutableStateOf(Color(0xFF8B5CF6))
@@ -311,6 +313,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Text(message, color = Accent)
+        if (!registerMode) ForgotPassword()
         TextButton(onClick = { registerMode = !registerMode; message = "" }) {
             Text(if (registerMode) "قبلاً حساب ساخته‌اید؟ ورود" else "حساب ندارید؟ ثبت‌نام کنید", color = Accent)
         }
@@ -1389,6 +1392,8 @@ private fun previewText(raw: String): String {
     return when (m.groupValues[2]) { "image" -> "🖼 عکس"; "video" -> "🎬 ویدئو"; "audio" -> "🎤 صوت"; else -> "📎 " + m.groupValues[3] }
 }
 
+private var uploadProgress by mutableStateOf(0f)
+
 private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: String): String {
     if (bytes.size > 20_000_000) error("حجم فایل باید کمتر از ۲۰ مگابایت باشد")
     val id = withContext(Dispatchers.IO) {
@@ -1396,7 +1401,10 @@ private suspend fun upload(token: String, bytes: ByteArray, name: String, mime: 
         // 600,000 bytes become 800,000 characters, so every piece decodes on its own.
         var from = 0
         var seq = 0
+        uploadProgress = 0f
         while (from < bytes.size) {
+            ensureActive()
+            uploadProgress = from.toFloat() / bytes.size
             val to = minOf(from + 600_000, bytes.size)
             val data = android.util.Base64.encodeToString(bytes, from, to - from, android.util.Base64.NO_WRAP)
             apiRequest("/api/upload/$id", "POST", token, JSONObject().put("seq", seq).put("data", data))
@@ -1431,12 +1439,14 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
     var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
     val voice = remember { java.io.File(context.cacheDir, "voice.m4a") }
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
+    var uploading by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun send(load: suspend () -> Triple<ByteArray, String, String>) {
         val deliver = latest
         busy = true
-        scope.launch {
+        uploadProgress = 0f
+        uploading = scope.launch {
             try { val (bytes, name, mime) = load(); deliver(upload(token, bytes, name, mime)) }
-            catch (e: Exception) { toast(e.message ?: "ارسال ناموفق بود") }
+            catch (e: Exception) { toast(if (e is kotlinx.coroutines.CancellationException) "ارسال لغو شد" else e.message ?: "ارسال ناموفق بود") }
             busy = false
         }
     }
@@ -1534,7 +1544,10 @@ private fun RowScope.AttachButtons(token: String, value: String, onValue: (Strin
 
     OutlinedTextField(value, onValue, placeholder = { Text(hint) }, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f), maxLines = 4,
         trailingIcon = {
-            if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = Accent)
+            if (busy) Box(Modifier.size(36.dp).clickable { uploading?.cancel() }, contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { uploadProgress }, modifier = Modifier.size(32.dp), color = Accent)
+                Text("✕", fontSize = 12.sp)
+            }
             else IconButton(onClick = { sheet = true }) { Icon(Icons.Default.AttachFile, "پیوست", tint = Accent) }
         })
     Spacer(Modifier.width(8.dp))
@@ -1880,6 +1893,7 @@ private fun FileAction(label: String, url: String, name: String, mime: String, o
 @Composable
 private fun MessageBody(raw: String) {
     LinkPreview(raw)
+    DownloadButton(raw)
     val quoted = replyPattern.find(raw)
     if (quoted != null) Text("↩ " + quoted.groupValues[1], color = TextWhite, fontSize = 12.sp, maxLines = 2,
         modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF))
