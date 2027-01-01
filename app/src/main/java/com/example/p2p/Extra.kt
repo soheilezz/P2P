@@ -1,0 +1,95 @@
+package com.example.p2p
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private suspend fun api(token: String, path: String, body: JSONObject? = null): JSONObject? = withContext(Dispatchers.IO) {
+    runCatching { apiRequest(path, if (body == null) "GET" else "POST", token, body) }.getOrNull()
+}
+
+@Composable
+private fun Choices(title: String, choices: List<Pair<String, Int>>, onClose: () -> Unit, onPick: (Int) -> Unit) {
+    AlertDialog(onDismissRequest = onClose, title = { Text(title) },
+        text = { Column { choices.forEach { (name, value) -> TextButton(onClick = { onPick(value) }) { Text(name) } } } },
+        confirmButton = { TextButton(onClick = onClose) { Text("انصراف") } })
+}
+
+/** 15, 39: send later. */
+@Composable
+fun ScheduleButton(token: String, target: JSONObject, text: String, onDone: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(onClick = { open = true }) { Text("⏰ ارسال بعداً", color = Accent, fontSize = 12.sp) }
+    if (open) Choices("چه وقت ارسال شود؟", listOf("۱۰ دقیقه دیگر" to 10, "۱ ساعت دیگر" to 60, "۸ ساعت دیگر" to 480, "فردا همین ساعت" to 1440), { open = false }) { minutes ->
+        open = false
+        scope.launch {
+            val ok = api(token, "/api/schedule", JSONObject(target.toString()).put("body", text).put("minutes", minutes)) != null
+            android.widget.Toast.makeText(context, if (ok) "زمان‌بندی شد" else "زمان‌بندی نشد", android.widget.Toast.LENGTH_SHORT).show()
+            if (ok) onDone()
+        }
+    }
+}
+
+/** 10: disappearing messages. */
+@Composable
+fun TimerButton(token: String, handle: String) {
+    var open by remember { mutableStateOf(false) }
+    var seconds by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val names = listOf("خاموش" to 0, "۱ ساعت" to 3600, "۱ روز" to 86400, "۱ هفته" to 604800)
+    LaunchedEffect(handle) { api(token, "/api/ttl?with=" + java.net.URLEncoder.encode(handle, "UTF-8"))?.let { seconds = it.optInt("seconds") } }
+    TextButton(onClick = { open = true }) { Text("⏳ " + (names.firstOrNull { it.second == seconds }?.first ?: ""), color = Accent, fontSize = 12.sp) }
+    if (open) Choices("پیام‌های ناپدیدشونده", names, { open = false }) { value ->
+        open = false
+        scope.launch { if (api(token, "/api/ttl", JSONObject().put("to", handle).put("seconds", value)) != null) seconds = value }
+    }
+}
+
+/** 28: rules, shown once as a welcome to whoever opens the room. */
+@Composable
+fun RulesBar(token: String, kind: String, id: Int) {
+    var rules by remember(kind, id) { mutableStateOf("") }
+    var canEdit by remember(kind, id) { mutableStateOf(false) }
+    var open by remember(kind, id) { mutableStateOf(false) }
+    var draft by remember(kind, id) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val prefs = LocalContext.current.getSharedPreferences("ui", 0)
+    LaunchedEffect(kind, id) {
+        api(token, "/api/rules?kind=$kind&id=$id")?.let {
+            rules = it.optString("text"); draft = rules; canEdit = it.optBoolean("can_edit")
+            if (rules.isNotBlank() && prefs.getString("rules:$kind:$id", "") != rules) open = true
+        }
+    }
+    if (rules.isNotBlank() || canEdit) TextButton(onClick = { open = true }) { Text("📜 قوانین و خوش‌آمد", color = Accent, fontSize = 12.sp) }
+    fun close() { open = false; prefs.edit().putString("rules:$kind:$id", rules).apply() }
+    if (open) AlertDialog(onDismissRequest = { close() }, title = { Text("خوش آمدید") },
+        text = { if (canEdit) OutlinedTextField(draft, { draft = it.take(1000) }) else Text(rules) },
+        confirmButton = { TextButton(onClick = {
+            if (!canEdit) close() else scope.launch {
+                if (api(token, "/api/rules", JSONObject().put("kind", kind).put("id", id).put("text", draft)) != null) { rules = draft; close() }
+            }
+        }) { Text(if (canEdit) "ذخیره" else "باشه") } })
+}
+
+/** 34: who has seen a group message. */
+@Composable
+fun SeenBy(token: String, room: Int, message: Long) {
+    var names by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    DropdownMenuItem(text = { Text("دیده‌شده توسط…") }, onClick = { scope.launch {
+        val list = api(token, "/api/readers?room=$room&message=$message")?.optJSONArray("names")
+        names = if (list == null) "دریافت نشد" else (0 until list.length()).joinToString("\n") { list.getString(it) }.ifBlank { "هنوز کسی ندیده" }
+    } })
+    names?.let { AlertDialog(onDismissRequest = { names = null }, title = { Text("دیده‌شده توسط") }, text = { Text(it) },
+        confirmButton = { TextButton(onClick = { names = null }) { Text("بستن") } }) }
+}
