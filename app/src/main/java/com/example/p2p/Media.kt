@@ -74,6 +74,10 @@ fun ViewerBar(url: String, name: String, modifier: Modifier, save: () -> Unit, s
     }
 }
 
+/** Voice message URLs of the open chat, oldest first, and the one to start next. */
+var voiceOrder: List<String> = emptyList()
+private var voiceNext by mutableStateOf("")
+
 @Composable
 fun VoicePlayer(url: String) {
     var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
@@ -98,12 +102,13 @@ fun VoicePlayer(url: String) {
             val n = android.media.MediaPlayer()
             n.setDataSource(url)
             n.setOnPreparedListener { loading = false; start(it) }
-            n.setOnCompletionListener { playing = false; progress = 0f }
+            n.setOnCompletionListener { playing = false; progress = 0f; voiceNext = voiceOrder.getOrNull(voiceOrder.indexOf(url) + 1).takeIf { url in voiceOrder } ?: "" }
             n.setOnErrorListener { mp, _, _ -> mp.release(); player = null; loading = false; playing = false; true }
             player = n; loading = true
             n.prepareAsync()
         }.onFailure { loading = false }
     }
+    LaunchedEffect(voiceNext) { if (voiceNext == url) { voiceNext = ""; if (!playing) toggle() } }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(Modifier.width(240.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).background(Purple, CircleShape).clickable { toggle() }, contentAlignment = Alignment.Center) {

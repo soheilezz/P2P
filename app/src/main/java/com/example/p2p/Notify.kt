@@ -24,6 +24,7 @@ class NotifyService : Service() {
             running = true
             thread {
                 val seen = getSharedPreferences("seen", 0)
+                var ticks = 0
                 while (running) {
                     val token = getSharedPreferences("ui", 0).getString("ntoken", "") ?: ""
                     if (token.isBlank()) { stopSelf(); break }
@@ -42,6 +43,18 @@ class NotifyService : Service() {
                             edit.putInt(key, count)
                         }
                         edit.apply()
+                    }
+                    if (ticks++ % 10 == 0 && !isQuiet(this@NotifyService)) runCatching {
+                        val channels = apiRequest("/api/telegram/channels", token = token).getJSONArray("channels")
+                        for (i in 0 until channels.length()) runCatching {
+                            val user = channels.getJSONObject(i).getString("channel_username").removePrefix("@")
+                            val posts = apiRequest("/api/telegram/posts?username=$user", token = token).getJSONArray("posts")
+                            val latest = (0 until posts.length()).maxOfOrNull { posts.getJSONObject(it).optString("url").substringAfterLast('/').toIntOrNull() ?: 0 } ?: 0
+                            val before = seen.getInt("tg:$user", 0)
+                            val muted = getSharedPreferences("mute", 0).getLong("tg:$user", 0L) > System.currentTimeMillis()
+                            if (before > 0 && latest > before && !muted) manager.notify("tg:$user".hashCode(), note("msg", "@$user", "پست جدید در تلگرام"))
+                            if (latest > 0) seen.edit().putInt("tg:$user", latest).apply()
+                        }
                     }
                     try { Thread.sleep(60_000) } catch (_: InterruptedException) { break }
                 }

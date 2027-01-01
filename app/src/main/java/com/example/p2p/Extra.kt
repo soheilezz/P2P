@@ -340,3 +340,27 @@ fun AdminPanel(token: String) {
         } },
         confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
 }
+
+/** 1: optional second password, asked at sign-in. */
+@Composable
+fun SecondPassword(token: String) {
+    var on by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    var old by remember { mutableStateOf("") }
+    var fresh by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { api(token, "/api/second")?.let { on = it.optBoolean("on") } }
+    TextButton(onClick = { open = true }) { Text("🔐 رمز دوم: " + if (on) "فعال" else "خاموش") }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("رمز دوم") },
+        text = { Column {
+            if (on) OutlinedTextField(old, { old = it }, label = { Text("رمز دوم فعلی") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            OutlinedTextField(fresh, { fresh = it }, label = { Text("رمز تازه (خالی یعنی خاموش)") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            Text("اگر فراموشش کنی راهی برای بازیابی نیست.", fontSize = 12.sp)
+        } },
+        confirmButton = { TextButton(onClick = { scope.launch {
+            val r = api(token, "/api/second", JSONObject().put("old", old).put("new", fresh))
+            if (r != null) { on = r.optBoolean("on"); open = false; old = ""; fresh = "" }
+            else android.widget.Toast.makeText(context, "ذخیره نشد؛ رمز فعلی را ببین (رمز تازه حداقل ۶ حرف)", android.widget.Toast.LENGTH_LONG).show()
+        } }) { Text("ذخیره") } })
+}

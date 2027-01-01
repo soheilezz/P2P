@@ -244,6 +244,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var handle by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var second by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -262,6 +263,8 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
             placeholder = { Text("مثلاً soheil123") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(password, { password = it }, label = { Text("رمز عبور") },
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        if (!registerMode) OutlinedTextField(second, { second = it }, label = { Text("رمز دوم (اگر فعال کرده‌ای)") },
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
         if (registerMode) {
             Spacer(Modifier.height(12.dp))
@@ -286,6 +289,7 @@ fun AuthScreen(onAuthenticated: (String, String, String) -> Unit) {
                         try {
                             val body = JSONObject().put("handle", clean).put("password", requestPassword)
                             if (isRegister) body.put("name", requestName)
+                            if (!isRegister) body.put("second", second)
                             val result = apiRequest(if (isRegister) "/api/register" else "/api/login", "POST", body = body)
                             resultToken = result.optString("token")
                             val user = result.optJSONObject("user") ?: JSONObject()
@@ -773,6 +777,7 @@ fun HomeScreen(name: String, handle: String, token: String, onOpenChat: (String)
                 if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), modifier = Modifier.padding(10.dp))
                 PinBar("kind=$activeKind&id=$activeId")
                 Row { RulesBar(token, activeKind, activeId); RoomTools(token, activeKind, activeId) }
+                voiceOrder = voiceUrls(activePosts.map { it.optString("body") })
                 RoomMessages(Modifier.weight(1f).fillMaxWidth(), activeKind, activeId, token, handle, activePosts,
                     canManage = isGroup || "delete" in perms, canReply = isGroup || "post" in perms,
                     roomName = activeTitle, target = target,
@@ -1243,6 +1248,7 @@ fun ChatScreen(token: String, myHandle: String, otherHandle: String, onBack: () 
             }
         }
         if (typing) Text("در حال نوشتن…", Modifier.padding(horizontal = 16.dp), color = Accent, fontSize = 12.sp)
+        voiceOrder = voiceUrls(shown.map { it.body })
         val dayStarts = shown.distinctBy { dayText(it.createdAt) }.map { it.id }.toSet()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()
             .background(WALLS[androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("ui", 0).getInt("wall", 0)].second)
@@ -2167,4 +2173,8 @@ private fun CameraButton(done: (ByteArray, String, String) -> Unit) {
     if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("دوربین") },
         confirmButton = { TextButton(onClick = { ask = false; runCatching { photo.launch(uri) } }) { Text("عکس") } },
         dismissButton = { TextButton(onClick = { ask = false; runCatching { video.launch(uri) } }) { Text("ویدیو") } })
+}
+
+private fun voiceUrls(bodies: List<String>) = bodies.mapNotNull { body ->
+    mediaPattern.find(body)?.destructured?.let { (id, kind, _) -> if (kind == "audio") "$SERVER_URL/media/$id" else null }
 }
